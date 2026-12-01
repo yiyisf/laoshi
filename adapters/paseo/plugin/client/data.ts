@@ -1,7 +1,7 @@
 // Data hooks: every read is an RPC to the daemon side (laoshi api), cached by React Query.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
-import { configRpc, fileRpc, historyRpc, listRpc, modelsRpc, preferences, reviewUrlRpc, runRpc, setAgentsRpc, statsRpc, statusRpc, versionRpc, type Action, type AgentProfileData } from "../shared/contracts";
+import { configRpc, fileRpc, governanceRpc, historyRpc, listRpc, modelsRpc, preferences, reviewUrlRpc, runRpc, setAgentsRpc, statsRpc, statusRpc, versionRpc, type Action, type AgentProfileData } from "../shared/contracts";
 
 export function usePreferences(): { readOnly: boolean; refreshMs: number } {
   const settings = useSettings(preferences);
@@ -49,6 +49,14 @@ export function useDocument(repo: string, featureDir: string, file: string | nul
 export function useStats(period: { since?: string; month?: string }) {
   const stats = useRpc(statsRpc);
   return useQuery({ queryKey: ["req", "stats", period.since ?? "", period.month ?? ""], queryFn: () => stats(period) });
+}
+
+export function useGovernance(filter: { since?: string; month?: string; user?: string; project?: string; category?: "deviation" | "security" | "policy" }) {
+  const governance = useRpc(governanceRpc);
+  return useQuery({
+    queryKey: ["req", "governance", filter.since ?? "", filter.month ?? "", filter.user ?? "", filter.project ?? "", filter.category ?? ""],
+    queryFn: () => governance(filter),
+  });
 }
 
 export function useKitInfo() {
