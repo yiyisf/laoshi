@@ -18,6 +18,7 @@ import { satisfies } from "./semver.js";
 import { jointProblem } from "./joint.js";
 import { runPipeline } from "./pipeline.js";
 import { appendRun, runRecord } from "./records.js";
+import { appendAuditEvent, auditRequirementOf } from "./audit.js";
 import { preflight, verifyPhaseProblem } from "./preflight.js";
 import {
   acquireLock,
@@ -283,6 +284,47 @@ async function main(): Promise<number> {
         agents: { builder: describeProfile(config, config.agents.builder), reviewer: describeProfile(config, config.agents.reviewer) },
       }),
     );
+    const auditBase = auditRequirementOf({
+      repo,
+      featureDir,
+      sourceRepo: state.worktree?.sourceRepo ?? null,
+      title,
+      type: state.type ?? null,
+      profile: state.profile,
+    });
+    if (state.phases?.mode === "develop-only" && state.status === "completed") {
+      appendAuditEvent({
+        ...auditBase,
+        category: "deviation",
+        code: "phase_skipped",
+        severity: "warn",
+        actor: "pipeline",
+        reason: "仅研发模式（phases.mode = develop-only）完成需求，跳过集成验证阶段",
+        details: { mode: "develop-only", skippedPhase: "verify", attempt: state.attempt },
+      });
+    }
+    if (config.specReview === "off") {
+      appendAuditEvent({
+        ...auditBase,
+        category: "deviation",
+        code: "review_skipped_or_bypassed",
+        severity: "warn",
+        actor: "pipeline",
+        reason: "需求说明检查已关闭（specReview = off）",
+        details: { step: "spec_review", configFlag: "specReview", attempt: state.attempt },
+      });
+    }
+    if (state.status === "completed" && state.outcome && state.outcome !== "completed") {
+      appendAuditEvent({
+        ...auditBase,
+        category: "deviation",
+        code: "forced_pass",
+        severity: "high",
+        actor: "pipeline",
+        reason: `需求以非正常完成结论结束（${state.outcome}）`,
+        details: { outcome: state.outcome, attempt: state.attempt },
+      });
+    }
   };
 
   let releaseSlot = () => {};

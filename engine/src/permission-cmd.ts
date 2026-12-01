@@ -2,6 +2,7 @@
 // whose approvals are answered through laoshi (AgentRuntime.answerPermission), e.g. where the chat
 // asks the person and the engine runs in the chat's command. `laoshi` then continues the run.
 import { locate } from "./api.js";
+import { appendAuditEvent, auditRequirementOf } from "./audit.js";
 import { DEFAULT_CONFIG, loadConfig, type PipelineConfig } from "./config.js";
 import { defaultConfigPath } from "./locations.js";
 import { loadRuntimeFactory, wordsFor } from "./runtime-loader.js";
@@ -35,6 +36,21 @@ async function main(argv: string[]): Promise<number> {
     const approve = answer === "approve";
     const reason = reasonWords.join(" ").trim() || (approve ? "需求方批准" : "需求方拒绝");
     await runtime.answerPermission(waiting.agentId, null, approve, reason);
+    appendAuditEvent({
+      ...auditRequirementOf({
+        repo,
+        featureDir,
+        sourceRepo: state.worktree?.sourceRepo ?? null,
+        type: state.type ?? null,
+        profile: state.profile,
+      }),
+      category: "security",
+      code: "permission_decision",
+      severity: "info",
+      actor: "operator",
+      reason,
+      details: { stepTitle: waiting.stepTitle, decision: approve ? "approve" : "deny", mode: "manual", requestsCount: waiting.requests.length },
+    });
     console.log(`已${approve ? "批准" : "拒绝"}「${waiting.stepTitle}」步骤等待的操作：${waiting.requests.join("；")}`);
     // A run still going picks the answer up by itself; exit code 3 tells `laoshi` not to start another.
     if (state.status === "running" && engineAlive(state)) {
