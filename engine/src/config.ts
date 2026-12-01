@@ -337,6 +337,22 @@ export interface PipelineConfig {
    * fixed core stages, without altering the core pipeline skeleton.
    */
   extensions: ExtensionStep[];
+  /** Organization governance policy (0.4 G2, report-only in 0.4; install-level only). */
+  policy: PolicySettings;
+}
+
+export type PolicyMode = "off" | "report";
+export type PolicyApprovalLevel = "off" | "ui" | "always";
+
+export interface PolicySettings {
+  mode: PolicyMode;
+  requireHumanReview: ProfileName[];
+  requireQualityGate: boolean;
+  requireDesignApproval: PolicyApprovalLevel;
+  requireExtensions: string[];
+  allowedModels: string[] | null;
+  maxBudgetTokens: number | null;
+  approvals: "ask" | "allow" | null;
 }
 
 export const DEFAULT_CONFIG: PipelineConfig = {
@@ -416,6 +432,16 @@ export const DEFAULT_CONFIG: PipelineConfig = {
   designApproval: { mode: "ui", profiles: ["standard"], autoContinueHours: 0 },
   reviewAxes: { enabled: true, profiles: ["standard"] },
   extensions: [],
+  policy: {
+    mode: "off",
+    requireHumanReview: [],
+    requireQualityGate: false,
+    requireDesignApproval: "off",
+    requireExtensions: [],
+    allowedModels: null,
+    maxBudgetTokens: null,
+    approvals: null,
+  },
 };
 
 /** Project file, at the repository root, that overrides the install-level configuration (laoshi M2c). */
@@ -557,6 +583,7 @@ function merge(base: PipelineConfig, raw: Record<string, unknown>): PipelineConf
     ...(isRecord(raw.designApproval) ? (raw.designApproval as Partial<PipelineConfig["designApproval"]>) : {}),
   };
   merged.reviewAxes = { ...base.reviewAxes, ...(isRecord(raw.reviewAxes) ? (raw.reviewAxes as Partial<PipelineConfig["reviewAxes"]>) : {}) };
+  merged.policy = { ...base.policy, ...(isRecord(raw.policy) ? (raw.policy as Partial<PolicySettings>) : {}) };
   if (raw.extensions !== undefined) {
     if (Array.isArray(raw.extensions) && Array.isArray(base.extensions)) {
       const checked = validateExtensions(raw.extensions);
@@ -802,10 +829,42 @@ function validate(config: PipelineConfig): void {
   }
   validatePhases(config.phases);
   validateChecks(config);
+  validatePolicy(config.policy);
   const extCheck = validateExtensions(config.extensions);
   if (extCheck.errors.length > 0) throw new ConfigError(extCheck.errors.join("；"));
   for (const key of ["waitChunkSeconds", "permissionPollSeconds", "serviceReadySeconds", "queuePollSeconds"] as const) {
     if (typeof config[key] !== "number" || config[key] <= 0) throw new ConfigError(`${key} 必须是正数`);
+  }
+}
+
+function validatePolicy(policy: unknown): void {
+  if (!isRecord(policy)) throw new ConfigError("policy 必须是对象");
+  if ((policy.mode as string) === "enforce") {
+    throw new ConfigError('0.4 版本的 policy.mode 仅支持 "off" 或 "report"（只报告模式），"enforce" 拦截模式将在后续版本评估支持');
+  }
+  if (policy.mode !== "off" && policy.mode !== "report") {
+    throw new ConfigError('policy.mode 只能是 "off" 或 "report"');
+  }
+  if (!Array.isArray(policy.requireHumanReview) || !policy.requireHumanReview.every((p) => PROFILE_NAMES.includes(p as ProfileName))) {
+    throw new ConfigError('policy.requireHumanReview 只能包含 "quick" 和 "standard"');
+  }
+  if (typeof policy.requireQualityGate !== "boolean") {
+    throw new ConfigError("policy.requireQualityGate 必须是 true 或 false");
+  }
+  if (!["off", "ui", "always"].includes(policy.requireDesignApproval as string)) {
+    throw new ConfigError('policy.requireDesignApproval 只能是 "off"、"ui" 或 "always"');
+  }
+  if (!Array.isArray(policy.requireExtensions) || !policy.requireExtensions.every((id) => typeof id === "string" && id.trim().length > 0)) {
+    throw new ConfigError("policy.requireExtensions 必须是非空字符串数组");
+  }
+  if (policy.allowedModels !== null && (!Array.isArray(policy.allowedModels) || !policy.allowedModels.every((m) => typeof m === "string" && m.trim().length > 0))) {
+    throw new ConfigError('policy.allowedModels 必须是字符串数组或 null，例如 ["claude/*", "codex/*"]');
+  }
+  if (policy.maxBudgetTokens !== null && (typeof policy.maxBudgetTokens !== "number" || !Number.isFinite(policy.maxBudgetTokens) || policy.maxBudgetTokens <= 0)) {
+    throw new ConfigError("policy.maxBudgetTokens 必须是正数，或 null 表示不限");
+  }
+  if (policy.approvals !== null && policy.approvals !== "ask" && policy.approvals !== "allow") {
+    throw new ConfigError('policy.approvals 只能是 "ask"、"allow" 或 null');
   }
 }
 
@@ -819,8 +878,8 @@ export interface LoadedConfig {
   notes: string[];
 }
 
-/** Keys a project file may not set: they run code or reach outside the repository. */
-export const NOT_IN_PROJECT_KEYS = ["notifiers", "integrations", "push", "factory", "people"] as const;
+/** Keys a project file may not set: they run code, reach outside the repository, or define org policy. */
+export const NOT_IN_PROJECT_KEYS = ["notifiers", "integrations", "push", "factory", "people", "policy"] as const;
 
 /** Notifier module paths are relative to the file that names them; "~/" is the home directory. */
 function resolveNotifiers(raw: Record<string, unknown>, file: string): Record<string, unknown> {

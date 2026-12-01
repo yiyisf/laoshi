@@ -19,6 +19,7 @@ import { jointProblem } from "./joint.js";
 import { runPipeline } from "./pipeline.js";
 import { appendRun, runRecord } from "./records.js";
 import { appendAuditEvent, auditRequirementOf } from "./audit.js";
+import { evaluateConfigPolicy } from "./governance.js";
 import { preflight, verifyPhaseProblem } from "./preflight.js";
 import {
   acquireLock,
@@ -231,6 +232,38 @@ async function main(): Promise<number> {
     log(`继续流水线：${featureDir}（第 ${state.attempt} 次尝试，${PROFILE_LABELS[profile]}档）—— ${why}`);
   }
   writeState(stateFile, state);
+  const startAuditMeta = auditRequirementOf({
+    repo,
+    featureDir,
+    sourceRepo: state.worktree?.sourceRepo ?? null,
+    type: state.type ?? null,
+    profile,
+  });
+  if (ignored.some((item) => /\bpolicy\b/.test(item))) {
+    appendAuditEvent({
+      ...startAuditMeta,
+      category: "policy",
+      code: "policy_mismatch",
+      severity: "warn",
+      actor: "project",
+      reason: "项目配置文件试图覆盖安装级组织策略 policy，已忽略",
+      details: { rule: "policy_scope", expected: "install-level only", actual: "overridden_in_project" },
+    });
+  }
+  if (config.policy.mode === "report") {
+    for (const f of evaluateConfigPolicy(config, { hasRepo: true, profile })) {
+      log(`组织策略提醒（${f.rule}）：${f.message}`);
+      appendAuditEvent({
+        ...startAuditMeta,
+        category: "policy",
+        code: "policy_mismatch",
+        severity: f.severity,
+        actor: "pipeline",
+        reason: f.message,
+        details: { rule: f.rule, expected: f.expected, actual: f.actual, ...(f.target ? { target: f.target } : {}) },
+      });
+    }
+  }
   if (state.worktree) log(`在为这个需求新建的工作区中开发：${repo}（工作区 ${state.worktree.workspaceRef}，对话所在目录 ${state.worktree.sourceRepo}）`);
 
   if (state.worktree && mode.kind === "fresh") {

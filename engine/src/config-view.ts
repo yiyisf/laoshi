@@ -209,6 +209,23 @@ const CATALOG: Array<{ id: string; title: string; description: string; keys: Rec
       daemonPasswordEnv: { label: "daemon 密码的环境变量", description: "daemon 设置了密码时，从这个环境变量读取（这里只显示变量名）。" },
       teamConfig: { label: "团队配置", description: "团队共用的配置文件。", display: (v) => (v ? String(v) : "未使用") },
       requiredVersion: { label: "版本要求", description: "团队或项目要求的 laoshi 版本范围。", display: (v) => (v ? String(v) : "无") },
+      policy: {
+        label: "组织策略（只报告）",
+        description: "仅安装级可配置：检查必选门禁、模型白名单、预算与审批约定，只记录和报告偏离，不阻断运行。",
+        display: (v) => {
+          const p = v as PipelineConfig["policy"];
+          if (!p || p.mode === "off") return "关";
+          const rules: string[] = [];
+          if (p.requireQualityGate) rules.push("必配质量门");
+          if (p.requireDesignApproval !== "off") rules.push(`方案确认 ≥ ${p.requireDesignApproval}`);
+          if (p.requireHumanReview.length > 0) rules.push(`必做人工把关：${profilesText(p.requireHumanReview)}`);
+          if (p.requireExtensions.length > 0) rules.push(`必挂扩展：${p.requireExtensions.join("、")}`);
+          if (p.allowedModels) rules.push(`模型白名单 ${p.allowedModels.length} 条`);
+          if (p.maxBudgetTokens !== null) rules.push(`预算上限 ${p.maxBudgetTokens}`);
+          if (p.approvals) rules.push(`审批 ${p.approvals}`);
+          return `只报告（${rules.length > 0 ? rules.join("；") : "仅基础核对"}）`;
+        },
+      },
       attachToOriginChat: { label: "步骤挂在发起的对话下", description: "步骤 agent 作为子 agent 显示在发起的对话中。", display: onOff },
       archiveStepAgents: { label: "完成后归档步骤", description: "步骤完成后把它的 agent 归档。", display: onOff },
       waitChunkSeconds: { label: "等待分段", description: "等待 agent 时每段的长度。", display: (v) => `${v} 秒` },
