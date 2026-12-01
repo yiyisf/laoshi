@@ -423,3 +423,30 @@ export function summarizeChecklist(
     remainingRequired,
   };
 }
+
+export type GovernanceCategory = "deviation" | "security" | "policy";
+export type GovernanceSeverity = "info" | "warn" | "high";
+
+export const GOVERNANCE_CATEGORY_LABELS: Record<GovernanceCategory, string> = {
+  deviation: "流程偏离",
+  security: "安全事件",
+  policy: "策略背离",
+};
+
+export const GOVERNANCE_SEVERITY_LABELS: Record<GovernanceSeverity, string> = {
+  info: "提示",
+  warn: "提醒",
+  high: "高危",
+};
+
+export const GOVERNANCE_SEVERITY_TONES: Record<GovernanceSeverity, Tone> = {
+  info: "muted",
+  warn: "warning",
+  high: "danger",
+};
+
+/** Formats compliance rate (0..1 or null) as a Chinese percentage label. */
+export function formatComplianceRate(rate: number | null): string {
+  if (rate === null || !Number.isFinite(rate)) return "无运行需求";
+  return `${Math.round(rate * 1000) / 10}%`;
+}
