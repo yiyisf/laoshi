@@ -2,6 +2,25 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
+## 0.4.0 - 2026-12-01
+
+正式版（npm `latest` 标签）：交付 P2 组织治理（仅报告版 G1–G5）：追加写合规与安全审计账本、安装级只报告组织策略与 `doctor` 检查、跨机 `laoshi governance`（含 `--export`/`--merge`/`--report`/BOM CSV）与 `laoshi api governance`、`digest --with-governance` 通知集成，以及 Web 看板（`dsh`）与 Paseo 插件同步展示的「使用统计 → 合规与安全」视图。安装：`npx -y @yiyi_zhang/laoshi@latest install --platform <dsh|paseo>`。
+
+### 使用者会看到的变化
+
+- **合规与安全审计账本（G1）**：引擎在 `<LAOSHI_HOME>/audit/events.jsonl`（`schema: 1`，仅追加不修改、`REQ_KIT_NO_RECORD=1` 关闭、写入前自动脱敏与截断）记录 9 类流程偏离（跳过阶段、未配质量门、质量门失败继续、跳过评审、带问题强行通过/提前标记合并、跳过方案确认、改需求未重审、受控扩展失败继续、策略背离）与 3 类安全事件（密钥扫描命中、危险命令、审批决定）。
+- **只报告级组织策略（G2）**：安装级或团队级配置新增 `policy`（禁止项目 `.laoshi.json` 覆盖；0.4 仅支持 `off` / `report`，不阻断运行），支持校验必配质量门、方案确认点最低级别、必选扩展、模型白名单（如 `claude/*`）、单需求 token 上限、必配人工评审档位与适配器审批模式；`laoshi doctor` 与流水线启动阶段按只报告模式输出提醒并写入 `policy_mismatch`。
+- **合规汇总 CLI / API、跨机导出合并与 IM 摘要（G4/G5）**：
+  - 新增 `laoshi governance [--since|--month] [--by user|codebase|requirement] [--user] [--project] [--category] [--json|--csv|--report [--out]]` 与 `laoshi api governance`（`schema: 1`），支持 `--report` 生成汇总 Markdown 与带 UTF-8 BOM 的事件明细 CSV。
+  - 新增 `laoshi governance --export` 与 `--merge` 跨机幂等去重合并（导出格式同时向后兼容 `laoshi stats --merge`）。
+  - `laoshi digest` 新增 `--with-governance`（支持 `--schedule` 定时任务透传与 `notifiers` 负载附加合规安全摘要）。
+- **Web 看板（dsh）与 Paseo 插件「合规与安全」视图（G3）**：在「使用统计」顶栏页签内新增「效率与用量 / 合规与安全」切换，新增只读接口 `GET /api/governance` 与 Paseo 插件只读 RPC `req.governance`，提供时间/分类/成员/代码库筛选、4 张核心指标卡、按成员/按代码库/按事件类型汇总表与可点击直达需求详情的脱敏事件明细。
+
+### 升级须知
+
+- **平滑升级不阻断**：在任意已安装机器运行 `laoshi upgrade`（公司内网镜像加 `--registry <地址>`），自动更新程序、skill 与插件；未显式开启 `policy.mode: "report"` 前保持仅客观记录，不改变现有流程行为。
+- **内网离线包与摸高**：Windows / dsh 离线包见 `laoshi-0.4.0-<commit>-win32-x64.zip`，摸高专家包见 `laoshi-expert-0.4.0.zip`。
+
 ## 0.3.1 - 2026-11-27
 
 正式版（npm `latest` 标签）：把共享 Web 需求看板直接内嵌到 DeepSeek Harness（`dsh`）左侧导航栏并支持全宽详情与 Paseo 一致化体验，增加会话顶部栏直达需求详情快捷入口与阶段执行记录跳回，修复 `dsh` 插件覆盖升级不生效，支持 Paseo 与 `dsh` 同机多平台并存，并完善一步安装与多平台自动升级体验。安装：`npx -y @yiyi_zhang/laoshi@latest install --platform <dsh|paseo>`。
