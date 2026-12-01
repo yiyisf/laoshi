@@ -57,6 +57,8 @@ const HELP = `laoshi ${version}（${kitRoot}）
   laoshi stats --report [--out 目录]
                                生成汇报用的汇总（.md）和每个需求一行的表格（.csv）
   laoshi stats --export [文件]    导出本机的运行记录；汇总多台机器：laoshi stats --merge <文件…> --report
+  laoshi governance [--since 30d] [--by user|codebase] [--json|--csv|--report]
+                               查看本机或合并多台机器的流程合规与安全汇总（--export / --merge）
   laoshi outcome               查找已合并进主干的需求和合并后发现的问题，记入使用记录（laoshi stats 也会自动查）
   laoshi outcome <需求> --merged | --issue "<问题>"
                                手动记一笔：已合并，或合并后发现的问题
@@ -193,6 +195,9 @@ switch (command) {
     break;
   case "stats":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "stats.ts"), ...rest]) : 1;
+    break;
+  case "governance":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "governance-cmd.ts"), ...rest]) : 1;
     break;
   case "index":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "index-cmd.ts"), ...rest]) : 1;
