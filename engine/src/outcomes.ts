@@ -8,7 +8,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { PIPELINE_OUTPUTS } from "./features.js";
+import { appendAuditEvent, auditRequirementOf } from "./audit.js";
 import { appendEvent, type EventRecord, type IndexEntry, readEvents, readIndex, requirementRef, runsFile } from "./records.js";
+import { readState, statePath } from "./state.js";
 
 function git(repo: string, args: string[]): string | null {
   try {
@@ -121,6 +123,25 @@ async function main(argv: string[]): Promise<number> {
   const requirement = requirementRef(repo, featureDir);
   if (argv.includes("--merged")) {
     appendEvent({ kind: "merge", requirement, merge: { into: mainLine(repo) ?? "main", commit: value("--commit"), mergedAt: null, how: "manual" } });
+    const state = readState(statePath(repo, featureDir));
+    if (state && (state.status !== "completed" || state.outcome !== "completed")) {
+      appendAuditEvent({
+        ...auditRequirementOf({
+          repo,
+          featureDir,
+          sourceRepo: state.worktree?.sourceRepo ?? null,
+          title: requirement.title,
+          type: state.type ?? null,
+          profile: state.profile,
+        }),
+        category: "deviation",
+        code: "forced_pass",
+        severity: "high",
+        actor: "operator",
+        reason: `需求尚未正常完成（状态：${state.status}，结论：${state.outcome ?? "无"}），手工标记已合并主干`,
+        details: { status: state.status, outcome: state.outcome, commit: value("--commit") },
+      });
+    }
     console.log(`已记录：${requirement.title} 已合并。`);
     return 0;
   }
