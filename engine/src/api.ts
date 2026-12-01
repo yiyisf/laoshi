@@ -35,6 +35,9 @@ import { engineAlive, readState, statePath, type PipelineState, type StepRecord 
 import { notStartedNotice } from "./messages.js";
 import { scanOutcomes } from "./outcomes.js";
 import { parsePeriod, summarizeRuns } from "./stats.js";
+import { type AuditCategory, auditEventsFile, readAuditEvents } from "./audit.js";
+import { loadInstallPolicy } from "./governance-cmd.js";
+import { summarizeGovernance } from "./governance-report.js";
 import { readEvents, readRuns, runsFile } from "./records.js";
 import { totals } from "./usage.js";
 import { scrubOriginEnv } from "./runtime-loader.js";
@@ -586,6 +589,31 @@ export function apiMain(argvIn: string[], cwd = process.cwd()): unknown {
       scanOutcomes();
       return summarizeRuns(readRuns(runsFile()), parsePeriod({ since, month }), readEvents(runsFile()));
     }
+    case "governance": {
+      const since = option(argv, "--since");
+      const month = option(argv, "--month");
+      const user = option(argv, "--user");
+      const project = option(argv, "--project");
+      const category = option(argv, "--category");
+      if (category !== null && !["deviation", "security", "policy"].includes(category)) {
+        throw new ApiError("bad_arguments", `--category 只能写 deviation、security 或 policy（收到 ${category}）`);
+      }
+      let period;
+      try {
+        period = parsePeriod({ since, month });
+      } catch (err) {
+        throw new ApiError("bad_arguments", (err as Error).message);
+      }
+      scanOutcomes();
+      return summarizeGovernance({
+        runs: readRuns(runsFile()),
+        events: readEvents(runsFile()),
+        auditEvents: readAuditEvents(auditEventsFile()),
+        period,
+        policy: loadInstallPolicy(defaultConfigPath()),
+        filters: { user, project, category: category as AuditCategory | null },
+      });
+    }
     case "index": {
       const prune = flag(argv, "--prune");
       const rebuild: string[] = [];
@@ -647,7 +675,7 @@ export function apiMain(argvIn: string[], cwd = process.cwd()): unknown {
       });
     }
     default:
-      throw new ApiError("bad_arguments", `没有 "${command ?? ""}" 这个 api 命令。可用：version、list、status、history、file、stats、index、run、models、set-agents、config、review-url`);
+      throw new ApiError("bad_arguments", `没有 "${command ?? ""}" 这个 api 命令。可用：version、list、status、history、file、stats、governance、index、run、models、set-agents、config、review-url`);
   }
 }
 

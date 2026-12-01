@@ -45,7 +45,7 @@ export function parsePeriod(input: { since?: string | null; month?: string | nul
   return { from: new Date(at), to: null, label: `${since} 以来` };
 }
 
-function inPeriod(iso: string, p: Period): boolean {
+export function inPeriod(iso: string, p: Period): boolean {
   const t = new Date(iso).getTime();
   return (!p.from || t >= p.from.getTime()) && (!p.to || t < p.to.getTime());
 }
@@ -704,7 +704,7 @@ const CSV_COLUMNS: Array<[string, (q: RequirementStats) => unknown]> = [
   ["issues_after_merge", (q) => q.afterRun.issues],
 ];
 
-function csvCell(v: unknown): string {
+export function csvCell(v: unknown): string {
   const s = String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
