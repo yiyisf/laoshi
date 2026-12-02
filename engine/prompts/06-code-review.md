@@ -32,7 +32,8 @@
   - **重要**：应当在交付前修复的缺陷或明显的质量问题
   - **建议**：改进项，不修也可以交付
 - 位置：文件路径和行号
-- 问题和依据：具体会在什么情况下出错。最好给出能触发问题的输入或操作步骤。
+- 问题和依据：具体会在什么情况下出错。
+- 证据（"阻塞"和"重要"必须有）：你实际看到的东西，三选一：能触发问题的命令或输入（以及你看到的错误输出）、失败的测试、受影响的调用方（文件和行号）。拿不出证据的，降为"待核实"。
 - 修复方向
 
 只报告你读过代码并确认的问题。有怀疑但没能确认的，标为"待核实"并说明你查了什么。没有发现问题时如实写明，不需要凑数。
@@ -67,7 +68,7 @@
 {
   "verdict": "changes_required",
   "findings": [
-    { "id": "CR-1", "severity": "阻塞", "file": "src/order/export.ts", "line": 42, "title": "导出没有校验权限，普通用户也能导出全部订单", "suggestion": "调用 checkPermission('order:export')" }
+    { "id": "CR-1", "severity": "阻塞", "file": "src/order/export.ts", "line": 42, "title": "导出没有校验权限，普通用户也能导出全部订单", "suggestion": "调用 checkPermission('order:export')", "evidence": "以普通用户 token 调用 GET /api/orders/export 返回 200 和全部订单（curl 输出见 code-review.md CR-1）" }
   ]
 }
 ```
@@ -76,6 +77,6 @@
   - `pass`：没有尚未解决的"阻塞"或"重要"级别意见。
   - `changes_required`：存在尚未解决的"阻塞"或"重要"级别意见，接下来会执行评审问题修复。
 
-- `findings`：这一轮提出的每条意见（和 `code-review.md` 中的 CR 编号一致），给代码审查页（`req code-review`）使用：人在改动的代码旁边看到它们，决定要不要改。`severity` 写"阻塞"、"重要"、"建议"或"待核实"；`file` 是相对仓库根目录的路径，`line` 是改动后文件中的行号（不确定就省略）；`title` 一句话说清问题，`suggestion` 一句话说修复方向。没有意见时写空数组。
+- `findings`：这一轮提出的每条意见（和 `code-review.md` 中的 CR 编号一致），给代码审查页（`req code-review`）使用：人在改动的代码旁边看到它们，决定要不要改。`severity` 写"阻塞"、"重要"、"建议"或"待核实"；`file` 是相对仓库根目录的路径，`line` 是改动后文件中的行号（不确定就省略）；`title` 一句话说清问题，`suggestion` 一句话说修复方向，`evidence` 一句话写证据（"阻塞""重要"必须有，流水线会检查）。没有意见时写空数组。
 
 代码改动不存在，或者无法确定评审范围时，选择 `changes_required` 并在结论里说明情况。

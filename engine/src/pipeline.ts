@@ -13,8 +13,9 @@ import {
   REQUIREMENT_TYPE_LABELS,
   resolveRelatedRepo,
   type ReviewPanelMember,
+  type ReviewPanelSettings,
 } from "./config.js";
-import { changedFiles, changedSince, checkApplies, headCommit, logName, matchesPath, runCheck, tail } from "./gate.js";
+import { changedFiles, changedLineCount, changedSince, checkApplies, headCommit, logName, matchesPath, runCheck, tail } from "./gate.js";
 import { type AiExtensionStep, buildAiExtensionPrompt, type ExtensionHook, type ExtensionStep, type HumanExtensionStep, runScriptExtension, type ScriptExtensionStep, selectExtensions, whenHolds } from "./extensions.js";
 import { activeJoint, ensureJointRepos, loadProjectChecks, type StepTarget, syncJointDocs } from "./joint.js";
 import { playbookSection, promptSections, stepTitle } from "./playbooks.js";
@@ -42,7 +43,7 @@ import { type AgentUsage, describeTotals, totals } from "./usage.js";
 import { dispatchNotifiers, type NotifierEventType, peopleOf } from "./notifiers.js";
 import { describeExternal, type IntegrationEvent, renderArgs, resolveCommand, type Runner, syncIntegration } from "./integrations.js";
 import { cardSlug, planAppendix, publishCard, readSource } from "./card.js";
-import { principlesSection, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
+import { forProfile, principlesSection, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
 import type { AgentRuntime, ManagedService, ServiceTarget, StepAgent, WaitOutcome } from "./runtime.js";
 import { type CheckOutcome, type GateRun, type JointRepo, type PhaseName, type PipelineState, type Recovery, type SecretScanRun, type RunPhases, type StepRecord, type StopKind, writeState } from "./state.js";
 import { type PanelStep, STEPS, type StepDef, type StepId, stepKey, validateResult, VERIFY_PHASE_STEPS } from "./steps.js";
@@ -475,7 +476,7 @@ function buildPrompt(
   const extra = projectAdditions(sources, extras.additionsFor ?? def.id);
   if (extra) parts.push(extra);
   parts.push(lines.join("\n"));
-  return `${parts.join("\n\n")}\n`;
+  return `${forProfile(parts.join("\n\n"), profile)}\n`;
 }
 
 /**
@@ -1014,7 +1015,8 @@ async function runStepOnce(
   }
   ctx.log(leftover.agent ? `继续等待 ${key}（${def.title}）上一次的 agent ${leftover.agent.id}` : `开始 ${key}（${def.title}）`);
 
-  const stepProfile = extras.profile ?? phaseAgent(ctx, id) ?? ctx.config.agents[def.role];
+  // O-N2: a step's own agent (stepAgents) before the verify phase's and the role's.
+  const stepProfile = extras.profile ?? ctx.config.stepAgents?.[id] ?? phaseAgent(ctx, id) ?? ctx.config.agents[def.role];
   if (!leftover.agent) record.agent = agentName(stepProfile);
   try {
     const agent = leftover.agent ?? await ctx.runtime.startAgent({
@@ -1507,7 +1509,33 @@ async function checkQuota(ctx: PipelineContext): Promise<void> {
 
 function panelApplies(ctx: PipelineContext, step: PanelStep, round: number): boolean {
   const panel = ctx.config.reviewPanel;
-  return panel.enabled && round === 1 && panel.steps.includes(step) && panel.profiles.includes(ctx.state.profile);
+  if (!(panel.enabled && round === 1 && panel.steps.includes(step) && panel.profiles.includes(ctx.state.profile))) return false;
+  const risk = panelRisk(ctx, step);
+  if (risk.risky) ctx.log(`评审小组：${risk.why}，本轮由评审小组并行评审`);
+  else ctx.log(`评审小组：${risk.why}，这次由单个评审者评审`);
+  return risk.risky;
+}
+
+/** O-N3: whether this change is risky enough for the panel (reviewPanel.risk); always when not configured. */
+export function panelRiskOf(
+  risk: ReviewPanelSettings["risk"],
+  facts: { files: string[] | null; lines: number | null },
+): { risky: boolean; why: string } {
+  if (!risk) return { risky: true, why: "已开启" };
+  const reasons: string[] = [];
+  const hit = risk.paths && facts.files ? facts.files.find((f) => risk.paths!.some((p) => matchesPath(f, p))) : undefined;
+  if (hit) reasons.push(`改动涉及高风险路径（${hit}）`);
+  if (risk.minChangedLines && facts.lines !== null && facts.lines >= risk.minChangedLines) reasons.push(`改动 ${facts.lines} 行，超过 ${risk.minChangedLines} 行`);
+  if (reasons.length > 0) return { risky: true, why: reasons.join("；") };
+  return { risky: false, why: `改动不涉及配置的高风险路径${risk.minChangedLines ? `，也不到 ${risk.minChangedLines} 行` : ""}` };
+}
+
+function panelRisk(ctx: PipelineContext, step: PanelStep): { risky: boolean; why: string } {
+  const risk = ctx.config.reviewPanel.risk;
+  if (!risk) return { risky: true, why: "已开启" };
+  const files = step === "design_review" ? currentPlan(ctx).files : changedOutsideFeature(ctx);
+  const lines = step === "code_review" ? changedLineCount(ctx.repo, codeBaseCommit(ctx), `${ctx.featureDir}/`) : null;
+  return panelRiskOf(risk, { files, lines });
 }
 
 const PANEL_OUTPUT: Record<PanelStep, string> = { design_review: "design-review.md", code_review: "code-review.md" };
@@ -1652,6 +1680,7 @@ function proposalsSection(files: string[], total: number): string {
     "2. 选择一份为基础，或者把各份中更好的部分合并起来。不要为了合并而合并，取舍要有理由。",
     "3. 在 `design.md` 中增加\"方案比较\"一节：一张表列出各提案的思路、优点、风险、改动范围，写明最后的选择和理由，以及放弃了什么。",
     "4. 会影响需求方能看到的行为、成本或时间的取舍，在 `decisions.tsv` 中记一行，`needs_human` 为 `yes`。",
+    "5. 把各份提案的**一致程度**当作证据：各份在\"要做成什么样\"上一致、只在\"怎么做\"上不同，说明需求是清楚的；各份对需求本身的理解不同（例如对某条 AC 的范围、某个边界情况的处理各执一词），说明 spec 在这里没说清楚。后一种不要自己挑一个，写进 `design.md` 的\"阻塞问题\"（会改变需求方能看到的结果时）或\"假设\"，并在\"方案比较\"一节写明是哪几份在哪一点上分歧。",
   ].join("\n");
 }
 

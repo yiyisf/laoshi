@@ -60,6 +60,7 @@ export const READABLE_FILES = [
   "alignment.md",
   "spec-review.md",
   "changes.md",
+  "context-pack.md",
   "decisions.tsv",
   "design.md",
   "design-review.md",

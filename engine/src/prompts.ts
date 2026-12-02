@@ -32,6 +32,16 @@ export function readToolPrompt(sources: PromptSources, file: string): string {
   return renderWords(resolvePrompt(sources.promptsDir, sources.localPromptsDir, file), sources.words ?? wordsFor());
 }
 
+/**
+ * O-P4: prompt text for a profile: parts marked <!-- standard-only --> … <!-- /standard-only -->
+ * are left out of quick runs (one round of each step, no design confirmation point), and the
+ * markers themselves never reach the agent.
+ */
+export function forProfile(text: string, profile: string): string {
+  const pattern = /^[ \t]*<!-- standard-only -->[ \t]*\r?\n([\s\S]*?)^[ \t]*<!-- \/standard-only -->[ \t]*(?:\r?\n|$)/gm;
+  return text.replace(pattern, (_m, body: string) => (profile === "quick" ? "" : body));
+}
+
 /** The shared principles, as a prompt section, or null when the index is missing. */
 export function principlesSection(sources: PromptSources): string | null {
   const text = readIfPresent(sources.principlesFile);

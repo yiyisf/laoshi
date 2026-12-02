@@ -89,6 +89,7 @@ export function usesPaseoProfiles(config: PipelineConfig): boolean {
     ...config.reviewPanel.members,
     ...config.designProposals.members,
     ...Object.values(config.phases.verify.agents),
+    ...Object.values(config.stepAgents ?? {}).filter((p): p is NonNullable<typeof p> => Boolean(p)),
   ].some((p) =>
     Boolean(p.platformProfile),
   );
@@ -123,5 +124,8 @@ export function resolveConfigProfiles(config: PipelineConfig, available: PaseoPr
         ),
       },
     },
+    stepAgents: Object.fromEntries(
+      Object.entries(config.stepAgents ?? {}).flatMap(([step, p]) => (p ? [[step, resolveAgentProfile(`stepAgents.${step}`, p, available)]] : [])),
+    ),
   };
 }

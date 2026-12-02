@@ -6,6 +6,23 @@ import { type IntegrationConfig, validateIntegrations } from "./integrations.js"
 import { NOTIFIER_EVENT_TYPES, type NotifierConfig } from "./notifiers.js";
 import type { StepId } from "./steps.js";
 
+/** O-N2: steps that can have their own agent (stepAgents); the review panel and proposals have their own settings. */
+export const STEP_AGENT_STEPS: readonly string[] = [
+  "spec_review",
+  "design",
+  "design_review",
+  "design_revise",
+  "implement",
+  "code_review",
+  "review_fix",
+  "handoff",
+  "service_start",
+  "verify",
+  "defect_fix",
+  "reverify",
+  "report",
+];
+
 export interface AgentProfile {
   /**
    * Name (or ID) of a platform agent profile to take the settings from, e.g. "实现".
@@ -54,6 +71,11 @@ export interface ReviewPanelSettings {
   profiles: ProfileName[];
   /** Reviewers that run in parallel; the configured reviewer then consolidates their findings. */
   members: ReviewPanelMember[];
+  /**
+   * O-N3: use the panel only for risky changes: any changed (for the design review: planned) file
+   * matching `paths`, or at least `minChangedLines` changed lines (code review). Every time when absent.
+   */
+  risk?: { paths?: string[]; minChangedLines?: number } | null;
 }
 
 export type ProfileName = "quick" | "standard";
@@ -181,6 +203,12 @@ export interface PipelineConfig {
    * more with it instead of stopping.
    */
   agents: Record<"builder" | "reviewer", AgentProfile> & { fallback?: AgentProfile | null };
+  /**
+   * O-N2: a different agent for some steps, e.g. a cheaper model for the report and the handoff
+   * note, a stronger one for the design; the other steps use `agents` by their role. Like
+   * `agents`, it can be set per platform (platform.<id>.stepAgents).
+   */
+  stepAgents: Partial<Record<StepId, AgentProfile>>;
   /**
    * 1.12: handle failures without a person where that is safe: wait once more for a step that
    * runs over its time, redo a step once after an agent error or an invalid result file.
@@ -364,6 +392,7 @@ export const DEFAULT_CONFIG: PipelineConfig = {
     builder: { provider: "claude/CHANGE-ME", modeId: "bypassPermissions" },
     reviewer: { provider: "codex/CHANGE-ME", modeId: "full-access" },
   },
+  stepAgents: {},
   defaultProfile: "standard",
   profiles: {
     quick: { rounds: { designReview: 1, codeReview: 1, defectFix: 1 }, serviceStart: false },
@@ -509,6 +538,7 @@ function readJson(file: string, label: string): Record<string, unknown> {
 function merge(base: PipelineConfig, raw: Record<string, unknown>): PipelineConfig {
   const merged: PipelineConfig = { ...base, ...(raw as Partial<PipelineConfig>) };
   merged.agents = { ...base.agents, ...(isRecord(raw.agents) ? raw.agents : {}) } as PipelineConfig["agents"];
+  merged.stepAgents = { ...base.stepAgents, ...(isRecord(raw.stepAgents) ? raw.stepAgents : {}) } as PipelineConfig["stepAgents"];
   // Integration defaults add up by integration and field: the team sets the shared ones, a project its own.
   if (isRecord(raw.integrationDefaults)) {
     const combined: Record<string, Record<string, string>> = { ...base.integrationDefaults };
@@ -628,6 +658,17 @@ function validatePanel(panel: ReviewPanelSettings): void {
     throw new ConfigError("开启了 reviewPanel，但 reviewPanel.members 为空。请至少配置一位成员（建议 2–3 位，使用不同的模型）");
   }
   panel.members.forEach((member, i) => validateProvider(`reviewPanel.members[${i}]`, member));
+  if (panel.risk !== undefined && panel.risk !== null) {
+    const risk = panel.risk as Record<string, unknown>;
+    if (!isRecord(risk)) throw new ConfigError('reviewPanel.risk 必须是对象，例如 { "paths": ["src/auth/**"], "minChangedLines": 300 }');
+    if (risk.paths !== undefined && (!Array.isArray(risk.paths) || !risk.paths.every((p) => typeof p === "string" && p.trim()))) {
+      throw new ConfigError("reviewPanel.risk.paths 必须是路径模式数组");
+    }
+    if (risk.minChangedLines !== undefined && (!Number.isInteger(risk.minChangedLines) || (risk.minChangedLines as number) < 1)) {
+      throw new ConfigError("reviewPanel.risk.minChangedLines 必须是正整数");
+    }
+    if (risk.paths === undefined && risk.minChangedLines === undefined) throw new ConfigError("reviewPanel.risk 至少要写 paths 或 minChangedLines");
+  }
 }
 
 function validatePhases(phases: PhaseSettings): void {
@@ -703,6 +744,11 @@ export function resolveRelatedRepo(repo: RelatedRepo, projectDir: string): strin
 function validate(config: PipelineConfig): void {
   for (const role of ["builder", "reviewer"] as const) validateProvider(`agents.${role}`, config.agents[role]);
   if (config.agents.fallback !== undefined && config.agents.fallback !== null) validateProvider("agents.fallback", config.agents.fallback);
+  if (!isRecord(config.stepAgents)) throw new ConfigError("stepAgents 必须是对象：步骤名 → agent，例如 { \"report\": { \"provider\": \"…\" } }");
+  for (const [step, profile] of Object.entries(config.stepAgents)) {
+    if (!STEP_AGENT_STEPS.includes(step)) throw new ConfigError(`stepAgents.${step}：没有这个步骤。可用：${STEP_AGENT_STEPS.join("、")}`);
+    validateProvider(`stepAgents.${step}`, profile);
+  }
   if (typeof config.selfHeal !== "boolean") throw new ConfigError("selfHeal 必须是 true 或 false");
   if (typeof config.answerQuestionsFirst !== "boolean") throw new ConfigError("answerQuestionsFirst 必须是 true 或 false");
   if (!PROFILE_NAMES.includes(config.defaultProfile)) {
@@ -959,6 +1005,10 @@ export function loadConfig(configPath: string, repo?: string): LoadedConfig {
         throw new ConfigError(`platform.${activeAdapter}.agents 必须是对象`);
       }
       config = { ...config, agents: merge(DEFAULT_CONFIG, { agents: activeSection.agents }).agents };
+    }
+    if (isRecord(activeSection) && "stepAgents" in activeSection) {
+      if (!isRecord(activeSection.stepAgents)) throw new ConfigError(`platform.${activeAdapter}.stepAgents 必须是对象`);
+      config = { ...config, stepAgents: { ...config.stepAgents, ...(activeSection.stepAgents as PipelineConfig["stepAgents"]) } };
     }
   }
   const sources = [configPath];

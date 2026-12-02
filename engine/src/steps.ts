@@ -44,6 +44,23 @@ export interface StepDef {
   result: ResultSpec;
 }
 
+/**
+ * O-P3: a "blocking" or "important" code review finding is fixed in the next step, so it has to
+ * carry what the reviewer actually saw: a command or input that triggers it, a failing test, or the
+ * affected caller. Without it, it is "to be checked" (待核实), not something to change code for.
+ */
+export function findingsEvidence(value: Record<string, unknown>): string | null {
+  const findings = value.findings;
+  if (findings === undefined) return null;
+  if (!Array.isArray(findings)) return "findings 必须是数组";
+  const missing = findings
+    .filter((f): f is Record<string, unknown> => typeof f === "object" && f !== null)
+    .filter((f) => (f.severity === "阻塞" || f.severity === "重要") && !(typeof f.evidence === "string" && f.evidence.trim() !== ""))
+    .map((f, i) => (typeof f.id === "string" ? f.id : `第 ${i + 1} 条`));
+  if (missing.length === 0) return null;
+  return `findings 中级别为"阻塞"或"重要"的意见必须带 evidence（一句话：触发问题的命令或输入、失败的测试、或受影响的调用方），缺少的是：${missing.join("、")}。拿不出证据的把级别改为"待核实"（code-review.md 中同步修改）；改完后没有"阻塞"或"重要"意见了的，verdict 改为 pass`;
+}
+
 const done: ResultSpec = { required: { status: { kind: "enum", values: ["done", "partial"] } } };
 
 /**
@@ -153,7 +170,7 @@ export const STEPS: Record<StepId, StepDef> = {
     title: "代码评审",
     role: "reviewer",
     promptFile: "06-code-review.md",
-    result: { required: { verdict: { kind: "enum", values: ["pass", "changes_required"] } } },
+    result: { required: { verdict: { kind: "enum", values: ["pass", "changes_required"] } }, check: findingsEvidence },
   },
   review_fix: {
     id: "review_fix",
