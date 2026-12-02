@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { configRpc, fileRpc, historyRpc, listRpc, modelsRpc, preferences, reviewUrlRpc, runRpc, setAgentsRpc, statsRpc, statusRpc, versionRpc } from "./shared/contracts";
+import { configRpc, fileRpc, governanceRpc, historyRpc, listRpc, modelsRpc, preferences, reviewUrlRpc, runRpc, setAgentsRpc, statsRpc, statusRpc, versionRpc } from "./shared/contracts";
 import { createHandlers } from "./server/handlers";
 import { kitHomeOf, reqApi } from "./server/req";
 
@@ -35,6 +35,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(historyRpc, (input) => handlers.history(input));
   server.handle(fileRpc, (input) => handlers.file(input));
   server.handle(statsRpc, (input) => handlers.stats(input));
+  server.handle(governanceRpc, (input) => handlers.governance(input));
   server.handle(runRpc, (input) => handlers.run(input));
   server.handle(modelsRpc, () => handlers.models());
   server.handle(configRpc, (input) => handlers.config(input));

@@ -27,6 +27,7 @@
 | `req api history <需求> [--repo <目录>]` | 需求的变更历史与负责人：`{ specVersion, changes: [{ title, body }], commits: [{ commit, date, author, subject, diff, truncated }], owner: { owner, history } }` |
 | `req api file <需求> <文件> [--repo <目录>]` | `{ featureDir, file, size, truncated, content }`；只能读取功能目录中的文档（见下），最多 512 KB |
 | `req api stats [--since 30d] [--month 2026-10]` | `req stats --json` 的内容，见 [使用记录](usage-record.md) |
+| `req api governance [--since 30d] [--month 2026-10] [--user <人>] [--project <项目>] [--category deviation\|security\|policy]` | 0.4 起。`laoshi governance --json` 的内容（流程合规率、偏离汇总、安全事件统计、按成员/代码库/事件码分解与脱敏事件流），见 [audit-event.md](audit-event.md) |
 | `req api index [--rebuild <目录>…] [--prune]` | 不带选项：索引的全部条目；`--rebuild`：`{ scanned, registered, pruned, total }` |
 | `req api run <approve\|stop\|resume\|verify\|sync\|reply\|start\|try\|handover> <需求> [--repo <目录>] [选项]` | `{ command, featureDir, ok, exitCode, message }`。在 `--repo`（默认当前目录）中执行与 `req <命令> <需求>` 完全相同的操作；`ok` 为 false 时退出码为 1。`start`（1.14）：在项目主目录中自动加 `--worktree`（上次已建好工作区的接着用），并把进展发回登记时的对话；`reply --change <需求> <改动内容>`：从看板/插件发起改需求通知对话先停下再对齐变化；`handover <需求> <接手人> [--note <说明>]`：转交负责人到 `.pipeline/owner.json` |
 | `req api models` | 1.12 起。`{ current, choices, recommended }`：本机配置中现在的 `agents`；daemon 上能无人值守运行的选择（`{ id, label, provider, profile }`，Paseo profile 在前）；按推荐的 `agents`。连不上 daemon 时报错 |

@@ -1,7 +1,7 @@
 // The daemon side: each RPC is one `laoshi api` call. Management actions are refused here too
 // when the plugin is set to read-only, not only hidden in the app.
 import type { RpcInput } from "@getpaseo/plugin";
-import type { configRpc, ConfigViewData, fileRpc, historyRpc, KitInfo, ModelsData, Requirement, RequirementDetail, RequirementHistory, reviewUrlRpc, runRpc, setAgentsRpc, statsRpc, StatsSummary, statusRpc } from "../shared/contracts";
+import type { configRpc, ConfigViewData, fileRpc, governanceRpc, GovernanceSummary, historyRpc, KitInfo, ModelsData, Requirement, RequirementDetail, RequirementHistory, reviewUrlRpc, runRpc, setAgentsRpc, statsRpc, StatsSummary, statusRpc } from "../shared/contracts";
 import { coalesce, type ReqRunner } from "./req";
 
 export interface Handlers {
@@ -11,6 +11,7 @@ export interface Handlers {
   history(input: RpcInput<typeof historyRpc>): Promise<RequirementHistory>;
   file(input: RpcInput<typeof fileRpc>): Promise<{ file: string; size: number; truncated: boolean; content: string }>;
   stats(input: RpcInput<typeof statsRpc>): Promise<StatsSummary>;
+  governance(input: RpcInput<typeof governanceRpc>): Promise<GovernanceSummary>;
   run(input: RpcInput<typeof runRpc>): Promise<{ ok: boolean; message: string }>;
   models(): Promise<ModelsData>;
   config(input: RpcInput<typeof configRpc>): Promise<ConfigViewData>;
@@ -42,6 +43,15 @@ export function createHandlers(input: { req: ReqRunner; kitHome: () => string; r
       if (month) args.push("--month", month);
       else if (since) args.push("--since", since);
       return (await req(args)) as StatsSummary;
+    },
+    async governance({ since, month, user, project, category }) {
+      const args = ["governance"];
+      if (month) args.push("--month", month);
+      else if (since) args.push("--since", since);
+      if (user) args.push("--user", user);
+      if (project) args.push("--project", project);
+      if (category) args.push("--category", category);
+      return (await req(args)) as GovernanceSummary;
     },
     async run({ action, repo, featureDir, verifyEnv, text, to, note }) {
       if (await input.readOnly()) return { ok: false, message: "插件设置为只读：不能在这里操作需求。可以在插件设置中关闭只读，或在终端用 req 命令。" };

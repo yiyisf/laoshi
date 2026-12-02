@@ -8,12 +8,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { auditEventsFile, readAuditEvents } from "./audit.js";
 import { loadConfig } from "./config.js";
 import { type FeatureSummary, listFeatures } from "./features.js";
+import { type GovernanceSummary, summarizeGovernance } from "./governance-report.js";
 import { handledCategories, type RecurringLesson, recurringLessons } from "./lessons.js";
 import { defaultConfigPath, KIT_ROOT, kitVersion } from "./locations.js";
 import { dispatchNotifiers } from "./notifiers.js";
+import { readEvents, readRuns, runsFile } from "./records.js";
 import { loadRuntimeFactory, originFromEnv, resolveProfiles, wordsFor } from "./runtime-loader.js";
+import { parsePeriod } from "./stats.js";
 
 const GROUPS: Array<{ title: string; match: (stage: string) => boolean }> = [
   {
@@ -26,25 +30,47 @@ const GROUPS: Array<{ title: string; match: (stage: string) => boolean }> = [
   { title: "已验收", match: (s) => s === "已验收" },
 ];
 
-export function digestText(project: string, features: FeatureSummary[], now = new Date(), days = 7, lessons: RecurringLesson[] = []): string {
+export function digestText(
+  project: string,
+  features: FeatureSummary[],
+  now = new Date(),
+  days = 7,
+  lessons: RecurringLesson[] = [],
+  governance: GovernanceSummary | null = null,
+): string {
   const since = now.getTime() - days * 24 * 3600_000;
   const recent = features.filter((f) => new Date(f.updatedAt).getTime() >= since);
   const lines = [`【laoshi 需求总览】${project}（${now.toLocaleDateString("zh-CN")}）`];
-  if (features.length === 0) return `${lines[0]}\n还没有需求。`;
-  const counts = GROUPS.map((g) => [g.title, features.filter((f) => g.match(f.stage)).length] as const).filter(([, n]) => n > 0);
-  lines.push(`共 ${features.length} 个需求：${counts.map(([t, n]) => `${t} ${n}`).join("，")}；最近 ${days} 天有变化的 ${recent.length} 个。`);
-  for (const group of GROUPS) {
-    const items = features.filter((f) => group.match(f.stage) && (group.title !== "已验收" || recent.includes(f)));
-    if (items.length === 0) continue;
-    lines.push("", `${group.title}${group.title === "已验收" ? `（最近 ${days} 天）` : ""}：`);
-    for (const f of items) {
-      lines.push(`- ${f.title}（${f.name}）：${f.stage}${f.branch ? `，分支 ${f.branch}` : ""}${f.usage ? `；${f.usage}` : ""}`);
+  if (features.length === 0) {
+    lines.push("还没有需求。");
+  } else {
+    const counts = GROUPS.map((g) => [g.title, features.filter((f) => g.match(f.stage)).length] as const).filter(([, n]) => n > 0);
+    lines.push(`共 ${features.length} 个需求：${counts.map(([t, n]) => `${t} ${n}`).join("，")}；最近 ${days} 天有变化的 ${recent.length} 个。`);
+    for (const group of GROUPS) {
+      const items = features.filter((f) => group.match(f.stage) && (group.title !== "已验收" || recent.includes(f)));
+      if (items.length === 0) continue;
+      lines.push("", `${group.title}${group.title === "已验收" ? `（最近 ${days} 天）` : ""}：`);
+      for (const f of items) {
+        lines.push(`- ${f.title}（${f.name}）：${f.stage}${f.branch ? `，分支 ${f.branch}` : ""}${f.usage ? `；${f.usage}` : ""}`);
+      }
+    }
+    if (lessons.length > 0) {
+      lines.push("", "反复出现的问题（建议变成项目的规则，可以运行 /laoshi-retro）：");
+      for (const l of lessons.slice(0, 5)) {
+        lines.push(`- ${l.category}：${l.features.length} 个需求（${l.features.join("、")}）${l.rules.length > 0 ? `；建议：${l.rules[0]}` : ""}`);
+      }
     }
   }
-  if (lessons.length > 0) {
-    lines.push("", "反复出现的问题（建议变成项目的规则，可以运行 /laoshi-retro）：");
-    for (const l of lessons.slice(0, 5)) {
-      lines.push(`- ${l.category}：${l.features.length} 个需求（${l.features.join("、")}）${l.rules.length > 0 ? `；建议：${l.rules[0]}` : ""}`);
+  if (governance) {
+    const gs = governance.summary;
+    const rate = gs.complianceRate === null ? "无运行需求" : `${Math.round(gs.complianceRate * 1000) / 10}%（${gs.compliantCount}/${gs.requirementsTotal}）`;
+    lines.push("", `合规与安全（${governance.period.label}）：`);
+    lines.push(
+      `- 流程合规率：${rate}；偏离次数：${gs.deviationCount}；高严重级事件：${gs.highSeverityCount}`,
+      `- 安全事件：密钥扫描命中 ${gs.security.secretHits}（未解决 ${gs.security.secretUnresolved}），危险命令 ${gs.security.dangerCommands}，自动放行审批 ${gs.security.autoApprovedPermissions}`,
+    );
+    if (governance.byDimension.codes.length > 0) {
+      lines.push(`- 主要事件：${governance.byDimension.codes.slice(0, 3).map((c) => `${c.label} ${c.count} 次`).join("，")}`);
     }
   }
   return lines.join("\n");
@@ -60,6 +86,7 @@ async function main(): Promise<number> {
       schedule: { type: "string" },
       cancel: { type: "string" },
       days: { type: "string", default: "7" },
+      "with-governance": { type: "boolean", default: false },
     },
   });
   const repo = fs.realpathSync(path.resolve(values.repo ?? originFromEnv(process.env)?.cwd ?? process.cwd()));
@@ -75,7 +102,7 @@ async function main(): Promise<number> {
         return 0;
       }
       config = await resolveProfiles(config, runtime);
-      const command = `node "${path.join(KIT_ROOT, "bin", "req.mjs").split(path.sep).join("/")}" digest --notify --repo "${repo}"${values.config ? ` --config "${configPath}"` : ""}`;
+      const command = `node "${path.join(KIT_ROOT, "bin", "req.mjs").split(path.sep).join("/")}" digest --notify --repo "${repo}"${values.config ? ` --config "${configPath}"` : ""}${values["with-governance"] ? " --with-governance" : ""}`;
       const id = await runtime.scheduleNewAgent({
         name: `laoshi 需求总览：${path.basename(repo)}`,
         cron: values.schedule as string,
@@ -94,9 +121,21 @@ async function main(): Promise<number> {
     }
   }
 
+  const days = Number(values.days) || 7;
+  const project = path.basename(repo);
   const features = listFeatures(repo);
   const lessons = recurringLessons(features, handledCategories(repo));
-  const text = digestText(path.basename(repo), features, new Date(), Number(values.days) || 7, lessons);
+  const governance = values["with-governance"]
+    ? summarizeGovernance({
+        runs: readRuns(runsFile()),
+        events: readEvents(runsFile()),
+        auditEvents: readAuditEvents(auditEventsFile()),
+        period: parsePeriod({ since: `${days}d` }),
+        policy: config.policy,
+        filters: { project },
+      })
+    : null;
+  const text = digestText(project, features, new Date(), days, lessons, governance);
   console.log(text);
   if (!values.notify) return 0;
   if (config.notifiers.length === 0) {
@@ -111,7 +150,7 @@ async function main(): Promise<number> {
       type: "digest",
       at: new Date().toISOString(),
       kitVersion: kitVersion(),
-      feature: { dir: "docs/features", name: "", title: `${path.basename(repo)} 需求总览` },
+      feature: { dir: "docs/features", name: "", title: `${project} 需求总览` },
       repo,
       branch: null,
       profile: "",
@@ -120,6 +159,7 @@ async function main(): Promise<number> {
       details: {
         features: features.map((f) => ({ name: f.name, title: f.title, stage: f.stage, branch: f.branch, updatedAt: f.updatedAt, usage: f.usage })),
         recurringLessons: lessons,
+        ...(governance ? { governance } : {}),
       },
     },
     (message) => {

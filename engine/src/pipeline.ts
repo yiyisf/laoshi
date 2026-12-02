@@ -1,6 +1,7 @@
 import { judge as judgeScan } from "./scan-guard.js";
 import { dangerMessage, dangerOf } from "./danger-guard.js";
 import { describeFinding, scanChange, secretFollowUp } from "./secret-scan.js";
+import { type AuditCategory, type AuditEventCode, type AuditSeverity, appendAuditEvent, auditRequirementOf } from "./audit.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -79,6 +80,29 @@ export interface PipelineContext {
   jointServices?: Map<string, string[]>;
   /** Quality-gate checks of the joint repositories, read once. */
   jointChecksCache?: Map<string, PipelineConfig["checks"]>;
+  /** Deduplicates per-attempt audit warnings across steps in the same run. */
+  auditNoted?: { noChecksAttempt?: number; confirmDesignAttempt?: number };
+}
+
+function emitAudit(
+  ctx: PipelineContext,
+  input: {
+    category: AuditCategory;
+    code: AuditEventCode;
+    severity: AuditSeverity;
+    actor: string;
+    reason?: string | null;
+    details?: Record<string, unknown>;
+  },
+): void {
+  const ref = auditRequirementOf({
+    repo: ctx.repo,
+    featureDir: ctx.featureDir,
+    sourceRepo: ctx.state.worktree?.sourceRepo ?? null,
+    type: ctx.state.type ?? null,
+    profile: ctx.state.profile,
+  });
+  appendAuditEvent({ ...ref, ...input });
 }
 
 export type PipelineOutcome = "completed" | "waiting_for_business" | "failed" | "phase_done" | "waiting_for_approval";
@@ -705,6 +729,20 @@ async function guardDanger(ctx: PipelineContext, agent: StepAgent, def: StepDef,
     seen.add(call.callId);
     ctx.state.dangers = [...(ctx.state.dangers ?? []), { at: new Date().toISOString(), key, stepTitle: def.title, command: call.text.slice(0, 500), label: danger.label, ran, agentId: agent.id, callId: call.callId }].slice(-50);
     save(ctx);
+    emitAudit(ctx, {
+      category: "security",
+      code: "danger_command",
+      severity: ran ? "high" : "warn",
+      actor: "agent",
+      reason: `${def.title}步骤${ran ? "运行了" : "尝试运行"}危险命令（${danger.label}）`,
+      details: {
+        stepKey: key,
+        stepTitle: def.title,
+        label: danger.label,
+        ran,
+        commandPreview: call.text.replace(/\s+/g, " "),
+      },
+    });
     ctx.log(`危险命令（${key}）：${danger.label}，${ran ? "已运行完" : "正在运行，打断"}：${call.text.replace(/\s+/g, " ").slice(0, 160)}`);
     if (turnRunning && memory.count < DANGER_MAX_INTERRUPTS) {
       memory.count += 1;
@@ -1742,7 +1780,20 @@ async function gateBaseline(ctx: PipelineContext, target?: StepTarget): Promise<
  */
 async function qualityGate(ctx: PipelineContext, key: string, target: StepTarget | undefined, fix: (text: string) => Promise<void>): Promise<void> {
   const checks = checksOf(ctx, target);
-  if (checks.length === 0) return;
+  if (checks.length === 0) {
+    if ((ctx.auditNoted?.noChecksAttempt ?? 0) !== ctx.state.attempt) {
+      ctx.auditNoted = { ...ctx.auditNoted, noChecksAttempt: ctx.state.attempt };
+      emitAudit(ctx, {
+        category: "deviation",
+        code: "quality_gate_not_configured",
+        severity: "warn",
+        actor: "pipeline",
+        reason: "未配置质量门检查命令（checks 为空），跳过自动门禁",
+        details: { stepKey: key, attempt: ctx.state.attempt, configuredChecks: 0, targetRepo: target?.slug ?? null },
+      });
+    }
+    return;
+  }
   const repo = target?.repo ?? ctx.repo;
   const gate = gateState(ctx, target);
   const baseline = gate.baseline?.attempt === ctx.state.attempt ? gate.baseline : null;
@@ -1779,6 +1830,16 @@ async function qualityGate(ctx: PipelineContext, key: string, target: StepTarget
       };
       gate.runs.push(record);
       save(ctx);
+      if (failures.length > 0) {
+        emitAudit(ctx, {
+          category: "deviation",
+          code: "quality_gate_failed_continue",
+          severity: "high",
+          actor: "pipeline",
+          reason: `质量门在 ${max} 次修复尝试后仍有新失败但继续推进：${failures.map((f) => f.name).join("、")}`,
+          details: { stepKey: key, attempt: ctx.state.attempt, fixRounds, failedChecks: failures.map((f) => f.name), targetRepo: target?.slug ?? null },
+        });
+      }
       ctx.log(`质量门（${key} 之后）：${describeGateRun(record)}`);
       return;
     }
@@ -1824,6 +1885,19 @@ async function secretGate(ctx: PipelineContext, key: string, target: StepTarget 
       const run: SecretScanRun = { key, attempt: ctx.state.attempt, at: new Date().toISOString(), findings, fixRounds, passed: findings.length === 0 };
       ctx.state.secretScans = [...(ctx.state.secretScans ?? []).filter((r) => !(r.key === key && r.attempt === run.attempt)), run].slice(-30);
       save(ctx);
+      if (findings.length > 0 || fixRounds > 0) {
+        const rules = [...new Set(findings.map((f) => f.kind))];
+        emitAudit(ctx, {
+          category: "security",
+          code: "secret_scan_hit",
+          severity: run.passed ? "warn" : "high",
+          actor: "agent",
+          reason: run.passed
+            ? `「${key}」步骤密钥扫描曾检出疑似敏感信息，经 ${fixRounds} 轮处理后已清除`
+            : `「${key}」步骤密钥扫描发现 ${findings.length} 处疑似敏感信息，经 ${fixRounds} 轮处理仍未清除`,
+          details: { stepKey: key, attempt: ctx.state.attempt, findingsCount: findings.length, rules, fixRounds, passed: run.passed },
+        });
+      }
       ctx.log(`密钥扫描（${key} 之后）：${run.passed ? (fixRounds > 0 ? `要求处理 ${fixRounds} 次后没有发现` : "没有发现") : `要求处理 ${fixRounds} 次后仍有 ${findings.length} 处`}`);
       if (!run.passed) {
         await notifyOrigin(ctx, milestoneMessage(`「${key}」之后的密钥扫描仍发现 ${findings.length} 处疑似密钥（例如 ${describeFinding(findings[0])}）。这些提交不会被推送；请用户看一下是不是真实的密钥。`));
@@ -1963,11 +2037,54 @@ function approvalMode(ctx: PipelineContext): "ui" | "always" | null {
  */
 function confirmDesign(ctx: PipelineContext): void {
   const mode = approvalMode(ctx);
-  if (!mode) return;
+  const alreadyImplemented = Object.keys(ctx.state.results).some((k) => /^implement(?:-s\d+)?(?:@|$)/.test(k));
+  const shouldAudit = !alreadyImplemented && (ctx.auditNoted?.confirmDesignAttempt ?? 0) !== ctx.state.attempt;
+  if (!mode) {
+    if (shouldAudit && ctx.config.designApproval.mode === "off" && ctx.state.type !== "assessment") {
+      ctx.auditNoted = { ...ctx.auditNoted, confirmDesignAttempt: ctx.state.attempt };
+      emitAudit(ctx, {
+        category: "deviation",
+        code: "design_approval_bypassed",
+        severity: "warn",
+        actor: "pipeline",
+        reason: "方案确认点已关闭（designApproval.mode = off）",
+        details: { mode: "off", autoContinued: false, attempt: ctx.state.attempt },
+      });
+      if (ctx.state.incremental) {
+        emitAudit(ctx, {
+          category: "deviation",
+          code: "requirement_changed_no_reapproval",
+          severity: "warn",
+          actor: "pipeline",
+          reason: ctx.state.incremental.reason || "需求或方案变更重跑但未经过方案确认点",
+          details: { attempt: ctx.state.attempt, mode: "off" },
+        });
+      }
+    }
+    return;
+  }
   const uiChange = currentPlan(ctx).uiChange;
   if (mode === "ui" && uiChange !== true) return;
   const approval = ctx.state.approval;
-  if (approval?.attempt === ctx.state.attempt && approval.status === "approved") return;
+  if (approval?.attempt === ctx.state.attempt && approval.status === "approved") {
+    if (shouldAudit && approval.auto) {
+      ctx.auditNoted = { ...ctx.auditNoted, confirmDesignAttempt: ctx.state.attempt };
+      emitAudit(ctx, {
+        category: "deviation",
+        code: "design_approval_bypassed",
+        severity: "warn",
+        actor: "pipeline",
+        reason: `方案确认超过 ${ctx.config.designApproval.autoContinueHours} 小时未回应，自动按方案继续`,
+        details: {
+          mode: ctx.config.designApproval.mode,
+          autoContinued: true,
+          autoContinueHours: ctx.config.designApproval.autoContinueHours,
+          attempt: ctx.state.attempt,
+        },
+      });
+    }
+    return;
+  }
   ctx.state.approval = { attempt: ctx.state.attempt, status: "waiting", at: new Date().toISOString() };
   save(ctx);
   throw new ApprovalNeeded();
@@ -2019,6 +2136,14 @@ async function runExtensionsAfter(ctx: PipelineContext, hook: ExtensionHook): Pr
       if (!res.ok) {
         const msg = `脚本执行失败（退出码 ${res.exitCode ?? "未知"}），日志见 ${res.logFile}`;
         if (ext.onFailure === "warn") {
+          emitAudit(ctx, {
+            category: "deviation",
+            code: "extension_skipped_or_failed",
+            severity: "warn",
+            actor: "pipeline",
+            reason: `脚本扩展「${ext.title}」执行失败但按 onFailure=warn 继续（退出码 ${res.exitCode ?? "未知"}）`,
+            details: { extensionId: ext.id, kind: "script", after: hook, exitCode: res.exitCode },
+          });
           ctx.log(`⚠ 扩展「${ext.title}」${msg}，按 onFailure=warn 继续`);
         } else {
           throw new StepFailure(`扩展：${ext.title}`, msg);
@@ -2070,6 +2195,14 @@ async function runExtensionsAfter(ctx: PipelineContext, hook: ExtensionHook): Pr
     if (outcome.status !== "idle") {
       const reason = outcome.error ?? (outcome.status === "timeout" ? "执行超时" : `状态为 ${outcome.status}`);
       if (ext.onFailure === "warn") {
+        emitAudit(ctx, {
+          category: "deviation",
+          code: "extension_skipped_or_failed",
+          severity: "warn",
+          actor: "pipeline",
+          reason: `AI 扩展「${ext.title}」未成功但按 onFailure=warn 继续（${reason}）`,
+          details: { extensionId: ext.id, kind: "ai", after: hook, status: outcome.status },
+        });
         ctx.log(`⚠ AI 扩展「${ext.title}」未成功（${reason}），按 onFailure=warn 继续`);
       } else {
         throw new StepFailure(`扩展：${ext.title}`, reason);

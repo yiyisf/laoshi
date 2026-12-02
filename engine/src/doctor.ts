@@ -11,6 +11,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { ConfigError, loadConfig, type PipelineConfig, PROJECT_CONFIG_FILE, projectConfigPath, resolveRelatedRepo } from "./config.js";
 import { validateExtensions } from "./extensions.js";
+import { evaluateConfigPolicy } from "./governance.js";
 import { gitInfo } from "./git.js";
 import { discoverSiblingRepos, MAX_JOINT } from "./joint.js";
 import { codebaseOf, userOf } from "./identity.js";
@@ -192,6 +193,16 @@ function configuration(configPath: string, repo: string | null): PipelineConfig 
     if (required) {
       if (satisfies(kitVersion(), required)) report("ok", `版本要求 ${required}：当前 ${kitVersion()} 满足`);
       else report("warn", `团队或项目要求 laoshi ${required}，当前为 ${kitVersion()}`, "升级：laoshi upgrade <版本>");
+    }
+    if (loaded.config.policy.mode === "report") {
+      const policyFindings = evaluateConfigPolicy(loaded.config, { hasRepo: Boolean(repo) });
+      if (policyFindings.length === 0) {
+        report("ok", "组织策略（只报告模式）：当前配置符合策略要求");
+      } else {
+        for (const f of policyFindings) {
+          report("warn", `组织策略提醒（${f.rule}）：${f.message}`);
+        }
+      }
     }
     budgetUsage(loaded.config);
     return loaded.config;

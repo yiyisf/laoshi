@@ -18,6 +18,8 @@ import { satisfies } from "./semver.js";
 import { jointProblem } from "./joint.js";
 import { runPipeline } from "./pipeline.js";
 import { appendRun, runRecord } from "./records.js";
+import { appendAuditEvent, auditRequirementOf } from "./audit.js";
+import { evaluateConfigPolicy } from "./governance.js";
 import { preflight, verifyPhaseProblem } from "./preflight.js";
 import {
   acquireLock,
@@ -230,6 +232,38 @@ async function main(): Promise<number> {
     log(`继续流水线：${featureDir}（第 ${state.attempt} 次尝试，${PROFILE_LABELS[profile]}档）—— ${why}`);
   }
   writeState(stateFile, state);
+  const startAuditMeta = auditRequirementOf({
+    repo,
+    featureDir,
+    sourceRepo: state.worktree?.sourceRepo ?? null,
+    type: state.type ?? null,
+    profile,
+  });
+  if (ignored.some((item) => /\bpolicy\b/.test(item))) {
+    appendAuditEvent({
+      ...startAuditMeta,
+      category: "policy",
+      code: "policy_mismatch",
+      severity: "warn",
+      actor: "project",
+      reason: "项目配置文件试图覆盖安装级组织策略 policy，已忽略",
+      details: { rule: "policy_scope", expected: "install-level only", actual: "overridden_in_project" },
+    });
+  }
+  if (config.policy.mode === "report") {
+    for (const f of evaluateConfigPolicy(config, { hasRepo: true, profile })) {
+      log(`组织策略提醒（${f.rule}）：${f.message}`);
+      appendAuditEvent({
+        ...startAuditMeta,
+        category: "policy",
+        code: "policy_mismatch",
+        severity: f.severity,
+        actor: "pipeline",
+        reason: f.message,
+        details: { rule: f.rule, expected: f.expected, actual: f.actual, ...(f.target ? { target: f.target } : {}) },
+      });
+    }
+  }
   if (state.worktree) log(`在为这个需求新建的工作区中开发：${repo}（工作区 ${state.worktree.workspaceRef}，对话所在目录 ${state.worktree.sourceRepo}）`);
 
   if (state.worktree && mode.kind === "fresh") {
@@ -283,6 +317,47 @@ async function main(): Promise<number> {
         agents: { builder: describeProfile(config, config.agents.builder), reviewer: describeProfile(config, config.agents.reviewer) },
       }),
     );
+    const auditBase = auditRequirementOf({
+      repo,
+      featureDir,
+      sourceRepo: state.worktree?.sourceRepo ?? null,
+      title,
+      type: state.type ?? null,
+      profile: state.profile,
+    });
+    if (state.phases?.mode === "develop-only" && state.status === "completed") {
+      appendAuditEvent({
+        ...auditBase,
+        category: "deviation",
+        code: "phase_skipped",
+        severity: "warn",
+        actor: "pipeline",
+        reason: "仅研发模式（phases.mode = develop-only）完成需求，跳过集成验证阶段",
+        details: { mode: "develop-only", skippedPhase: "verify", attempt: state.attempt },
+      });
+    }
+    if (config.specReview === "off") {
+      appendAuditEvent({
+        ...auditBase,
+        category: "deviation",
+        code: "review_skipped_or_bypassed",
+        severity: "warn",
+        actor: "pipeline",
+        reason: "需求说明检查已关闭（specReview = off）",
+        details: { step: "spec_review", configFlag: "specReview", attempt: state.attempt },
+      });
+    }
+    if (state.status === "completed" && state.outcome && state.outcome !== "completed") {
+      appendAuditEvent({
+        ...auditBase,
+        category: "deviation",
+        code: "forced_pass",
+        severity: "high",
+        actor: "pipeline",
+        reason: `需求以非正常完成结论结束（${state.outcome}）`,
+        details: { outcome: state.outcome, attempt: state.attempt },
+      });
+    }
   };
 
   let releaseSlot = () => {};

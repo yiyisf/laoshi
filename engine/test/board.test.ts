@@ -338,6 +338,7 @@ globalThis.__mdOut = renderMarkdownHtml("# 标题\\n\\n**粗体**与 \`code\` �
 
     // Optional handlers return 404 when unconfigured.
     assert.equal((await fetch(`http://127.0.0.1:${addr.port}/api/stats`)).status, 404);
+    assert.equal((await fetch(`http://127.0.0.1:${addr.port}/api/governance`)).status, 404);
     assert.equal((await fetch(`http://127.0.0.1:${addr.port}/api/config`)).status, 404);
     assert.equal((await fetch(`http://127.0.0.1:${addr.port}/api/review-url?repo=/r&feature=f&page=code`)).status, 404);
     assert.equal((await fetch(`http://127.0.0.1:${addr.port}/api/review-url?repo=/r&feature=f&page=bogus`)).status, 400);
@@ -376,6 +377,13 @@ test("createBoardServer /api/stats、/api/config 与 /api/review-url 返回正�
       file: () => ({ content: "" }),
       run: () => ({ ok: true, message: "ok" }),
       stats: ({ since, month }) => ({ active: 3, period: since ?? month ?? "30d" }),
+      governance: ({ since, month, user, project, category }) => ({
+        schema: 1,
+        since: since ?? null,
+        month: month ?? null,
+        filters: { user: user ?? null, project: project ?? null, category: category ?? null },
+        summary: { requirementsTotal: 2, compliantCount: 1, complianceRate: 0.5 },
+      }),
       config: (repo) => ({ repo: repo ?? null, groups: [] }),
       reviewUrl: async ({ repo, featureDir, page, readOnly }) => ({ url: `http://127.0.0.1:6781/${page}/${featureDir}?ro=${readOnly}&repo=${encodeURIComponent(repo)}` }),
     },
@@ -396,6 +404,18 @@ test("createBoardServer /api/stats、/api/config 与 /api/review-url 返回正�
 
     const revOk = await fetch(`http://127.0.0.1:${addr.port}/api/review-url?repo=/tmp/demo&feature=feat-1&page=code`).then((r) => r.json()) as Record<string, unknown>;
     assert.equal(revOk.url, "http://127.0.0.1:6781/code/feat-1?ro=true&repo=%2Ftmp%2Fdemo");
+
+    const govOk = await fetch(`http://127.0.0.1:${addr.port}/api/governance?since=30d&user=alice&project=orders&category=security`).then((r) => r.json()) as Record<string, unknown>;
+    assert.equal(govOk.schema, 1);
+    assert.equal(govOk.since, "30d");
+    assert.deepEqual(govOk.filters, { user: "alice", project: "orders", category: "security" });
+
+    const govBadCat = await fetch(`http://127.0.0.1:${addr.port}/api/governance?category=invalid`);
+    assert.equal(govBadCat.status, 400);
+
+    const html = await fetch(`http://127.0.0.1:${addr.port}/`).then((r) => r.text());
+    assert.match(html, /合规与安全/);
+    assert.match(html, /\/governance\?/);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

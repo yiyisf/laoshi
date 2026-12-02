@@ -27,6 +27,7 @@ interface HandlersModule {
   createHandlers(input: { req: Runner; kitHome: () => string; readOnly: () => Promise<boolean> }): {
     list(): Promise<unknown[]>;
     history(input: { repo: string; featureDir: string }): Promise<unknown>;
+    governance(input: { since?: string; month?: string; user?: string; project?: string; category?: "deviation" | "security" | "policy" }): Promise<unknown>;
     run(input: { action: string; repo: string; featureDir: string; verifyEnv?: string; text?: string; to?: string; note?: string }): Promise<{ ok: boolean; message: string }>;
     setAgents(input: { builder: object; reviewer: object; fallback: object | null }): Promise<{ ok: boolean; message: string }>;
   };
@@ -142,6 +143,9 @@ test("插件后台：只读时拒绝管理操作；操作转成 laoshi api run�
   const agents = { builder: { provider: "claude/x" }, reviewer: { provider: "codex/y" }, fallback: null };
   readOnly = true;
   assert.equal((await handlers.setAgents(agents)).ok, false);
+  // 0.4 G3: governance read RPC works even when readOnly is enabled.
+  await handlers.governance({ since: "30d", user: "alice", project: "orders", category: "security" });
+  assert.deepEqual(calls.at(-1), ["governance", "--since", "30d", "--user", "alice", "--project", "orders", "--category", "security"]);
   readOnly = false;
   await handlers.setAgents(agents);
   assert.deepEqual(calls.at(-1), ["set-agents", "--json", JSON.stringify(agents)]);

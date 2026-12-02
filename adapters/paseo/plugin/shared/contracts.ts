@@ -141,6 +141,57 @@ export interface StatsSummary {
   };
 }
 
+export interface GovernanceAuditEvent {
+  schema: 1;
+  id: string;
+  at: string;
+  machine: string;
+  kitVersion: string;
+  user: string;
+  codebase: { root: string; remote: string | null } | null;
+  requirement: {
+    key: string;
+    project: string;
+    name: string;
+    title: string;
+    type: string | null;
+    profile: string | null;
+  } | null;
+  category: "deviation" | "security" | "policy";
+  code: string;
+  severity: "info" | "warn" | "high";
+  actor: string;
+  reason: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface GovernanceSummary {
+  schema: 1;
+  period: { from: string | null; to: string | null; label: string };
+  policy: { configured: boolean; mode: "off" | "report" };
+  machines: string[];
+  summary: {
+    requirementsTotal: number;
+    compliantCount: number;
+    complianceRate: number | null;
+    deviationCount: number;
+    highSeverityCount: number;
+    security: {
+      secretHits: number;
+      secretUnresolved: number;
+      dangerCommands: number;
+      permissionDecisions: number;
+      autoApprovedPermissions: number;
+    };
+  };
+  byDimension: {
+    users: Array<{ user: string; requirements: number; compliant: number; deviations: number; securityEvents: number }>;
+    codebases: Array<{ codebase: string; requirements: number; compliant: number; deviations: number; securityEvents: number }>;
+    codes: Array<{ code: string; label: string; category: "deviation" | "security" | "policy"; count: number }>;
+  };
+  events: GovernanceAuditEvent[];
+}
+
 export interface KitInfo {
   kitVersion: string;
   kitRoot: string;
@@ -182,6 +233,18 @@ export const statsRpc = defineRpc({
   name: "req.stats",
   input: z.object({ since: z.string().optional(), month: z.string().optional() }),
   output: z.custom<StatsSummary>(),
+});
+
+export const governanceRpc = defineRpc({
+  name: "req.governance",
+  input: z.object({
+    since: z.string().optional(),
+    month: z.string().optional(),
+    user: z.string().optional(),
+    project: z.string().optional(),
+    category: z.enum(["deviation", "security", "policy"]).optional(),
+  }),
+  output: z.custom<GovernanceSummary>(),
 });
 
 export const ACTIONS = ["approve", "stop", "resume", "verify", "sync", "reply", "start", "try", "try-stop", "change", "handover"] as const;

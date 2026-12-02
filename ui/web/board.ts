@@ -10,6 +10,9 @@ import {
   ATTENTION_LABELS,
   buildInboxCards,
   facts,
+  GOVERNANCE_CATEGORY_LABELS,
+  GOVERNANCE_SEVERITY_LABELS,
+  GOVERNANCE_SEVERITY_TONES,
   GROUP_EYEBROWS,
   GROUP_LABELS,
   GROUP_ORDER,
@@ -202,6 +205,9 @@ export function renderBoardHtml(items: RequirementView[], options: BoardRenderOp
     attentionLabels: ATTENTION_LABELS,
     typeLabels: TYPE_LABELS,
     actionText: ACTION_TEXT,
+    govCategoryLabels: GOVERNANCE_CATEGORY_LABELS,
+    govSeverityLabels: GOVERNANCE_SEVERITY_LABELS,
+    govSeverityTones: GOVERNANCE_SEVERITY_TONES,
   }).replace(/</g, "\\u003c");
 
   return `<!doctype html>
@@ -384,6 +390,15 @@ body { margin: 0; font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI",
 .rk-bar-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
 .rk-bar-track { height: 7px; border-radius: 999px; background: var(--rk-surface-2); overflow: hidden; }
 .rk-bar-fill { height: 100%; border-radius: 999px; background: var(--rk-data); }
+.rk-gov-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.rk-gov-select { background: var(--rk-surface-2); border: 1px solid var(--rk-border); color: var(--rk-fg); border-radius: 8px; padding: 5px 10px; font-size: 12px; }
+.rk-gov-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rk-gov-table th, .rk-gov-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--rk-border); }
+.rk-gov-table th { font-size: 12px; color: var(--rk-muted); font-weight: 600; }
+.rk-gov-table tr:last-child td { border-bottom: none; }
+.rk-gov-link { background: transparent; border: none; padding: 0; color: var(--rk-brand); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.rk-gov-event { background: var(--rk-surface-2); border: 1px solid var(--rk-border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.rk-gov-event-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .rk-cfg-item { width: 100%; text-align: left; font: inherit; color: inherit; background: transparent; border: none; border-top: 1px solid var(--rk-border); padding: 12px 0; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
 .rk-cfg-item:first-child { border-top: none; padding-top: 4px; }
 .rk-cfg-item:last-child { padding-bottom: 4px; }
@@ -1602,12 +1617,218 @@ function monthStamp(offset) {
 }
 
 let statsPeriodState = { since: "30d" };
+let statsSubTab = "usage";
+let govFilterState = { since: "30d", month: null, user: "", project: "", category: "" };
+let govKnownUsers = [];
+let govKnownProjects = [];
+
+function fmtRate(rate) {
+  return rate == null || !Number.isFinite(Number(rate)) ? "无运行需求" : (Math.round(Number(rate) * 1000) / 10) + "%";
+}
+
+function govTableCard(title, headers, rows) {
+  const card = el("div", "rk-card");
+  card.append(el("h3", "rk-card-heading", title));
+  const table = document.createElement("table");
+  table.className = "rk-gov-table";
+  const thead = document.createElement("thead");
+  const htr = document.createElement("tr");
+  for (const h of headers) htr.append(el("th", "", h));
+  thead.append(htr);
+  const tbody = document.createElement("tbody");
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    for (const cell of r) tr.append(el("td", "", cell));
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  card.append(table);
+  return card;
+}
+
+async function renderGovernanceSubView(container) {
+  if (!CFG.apiBase) {
+    container.append(el("div", "rk-empty", "当前为静态预览模式，请通过 laoshi board 启动看板查看合规与安全数据。"));
+    return;
+  }
+  const loading = el("div", "rk-meta", "正在汇总合规与安全审计记录…");
+  container.append(loading);
+  try {
+    const qs = new URLSearchParams();
+    if (govFilterState.month) qs.set("month", govFilterState.month);
+    else qs.set("since", govFilterState.since || "30d");
+    if (govFilterState.user) qs.set("user", govFilterState.user);
+    if (govFilterState.project) qs.set("project", govFilterState.project);
+    if (govFilterState.category) qs.set("category", govFilterState.category);
+
+    const g = await fetch(CFG.apiBase + "/governance?" + qs.toString()).then((r) => (r.ok ? r.json() : Promise.reject(new Error("加载合规统计失败"))));
+    loading.remove();
+
+    for (const u of g.byDimension?.users || []) if (u.user && !govKnownUsers.includes(u.user)) govKnownUsers.push(u.user);
+    for (const c of g.byDimension?.codebases || []) if (c.codebase && !govKnownProjects.includes(c.codebase)) govKnownProjects.push(c.codebase);
+    govKnownUsers.sort();
+    govKnownProjects.sort();
+
+    const filterCard = el("div", "rk-card");
+    const periodRow = el("div", "rk-chips");
+    const govPeriods = [
+      { label: "最近 7 天", since: "7d", month: null },
+      { label: "最近 30 天", since: "30d", month: null },
+      { label: "本月", since: null, month: monthStamp(0) },
+      { label: "全部", since: "all", month: null },
+    ];
+    for (const p of govPeriods) {
+      const isAct = p.month ? govFilterState.month === p.month : !govFilterState.month && govFilterState.since === p.since;
+      const chip = el("button", "rk-chip" + (isAct ? " active" : ""), p.label);
+      chip.type = "button";
+      chip.onclick = () => {
+        govFilterState = { ...govFilterState, since: p.since || "", month: p.month };
+        loadStatsView(statsPeriodState);
+      };
+      periodRow.append(chip);
+    }
+    const catRow = el("div", "rk-gov-filters");
+    const cats = [
+      { label: "全部分类", value: "" },
+      { label: "流程偏离", value: "deviation" },
+      { label: "安全事件", value: "security" },
+      { label: "策略背离", value: "policy" },
+    ];
+    const catChips = el("div", "rk-chips");
+    for (const c of cats) {
+      const chip = el("button", "rk-chip" + (govFilterState.category === c.value ? " active" : ""), c.label);
+      chip.type = "button";
+      chip.onclick = () => {
+        govFilterState = { ...govFilterState, category: c.value };
+        loadStatsView(statsPeriodState);
+      };
+      catChips.append(chip);
+    }
+    const userSel = document.createElement("select");
+    userSel.className = "rk-gov-select";
+    userSel.ariaLabel = "按成员筛选";
+    userSel.append(new Option("全部成员", ""));
+    for (const u of govKnownUsers) userSel.append(new Option(u, u));
+    userSel.value = govFilterState.user;
+    userSel.onchange = () => {
+      govFilterState = { ...govFilterState, user: userSel.value };
+      loadStatsView(statsPeriodState);
+    };
+    const projSel = document.createElement("select");
+    projSel.className = "rk-gov-select";
+    projSel.ariaLabel = "按代码库筛选";
+    projSel.append(new Option("全部代码库", ""));
+    for (const p of govKnownProjects) projSel.append(new Option(p, p));
+    projSel.value = govFilterState.project;
+    projSel.onchange = () => {
+      govFilterState = { ...govFilterState, project: projSel.value };
+      loadStatsView(statsPeriodState);
+    };
+    catRow.append(catChips, userSel, projSel);
+    filterCard.append(periodRow, catRow);
+    container.append(filterCard);
+
+    const s = g.summary || {};
+    const sec = s.security || {};
+    const kpiGrid = el("div", "rk-stats-kpi-grid");
+    const addGovKpi = (label, value, sub) => {
+      const card = el("div", "rk-kpi rk-kpi-static");
+      card.append(el("div", "rk-kpi-label", label), el("div", "rk-kpi-num", value));
+      if (sub) card.append(el("div", "rk-kpi-sub", sub));
+      kpiGrid.append(card);
+    };
+    const policyLabel = g.policy?.mode === "report" ? "策略：仅报告" : "策略：未启用";
+    addGovKpi("需求合规率", fmtRate(s.complianceRate), (s.requirementsTotal ? "合规 " + (s.compliantCount ?? 0) + " / 总计 " + s.requirementsTotal + " · " : "") + policyLabel);
+    addGovKpi("流程偏离", String(s.deviationCount ?? 0), "高严重级 " + (s.highSeverityCount ?? 0) + " 条");
+    addGovKpi("安全命中", String((sec.secretHits ?? 0) + (sec.dangerCommands ?? 0)), "密钥 " + (sec.secretHits ?? 0) + "（未解决 " + (sec.secretUnresolved ?? 0) + "）· 危险命令 " + (sec.dangerCommands ?? 0) + " · 自动放行 " + (sec.autoApprovedPermissions ?? 0));
+    addGovKpi("覆盖范围", (g.machines?.length ?? 0) + " 台机器", (g.byDimension?.users?.length ?? 0) + " 名成员 · " + (g.byDimension?.codebases?.length ?? 0) + " 个代码库");
+    container.append(kpiGrid);
+
+    if ((s.requirementsTotal ?? 0) === 0 && (g.events?.length ?? 0) === 0) {
+      container.append(el("div", "rk-empty", "这个时间段和筛选条件下没有合规审计或运行记录。"));
+    } else {
+      const users = g.byDimension?.users || [];
+      if (users.length > 0) {
+        container.append(govTableCard("按成员", ["成员", "需求数", "合规数", "偏离次数", "安全事件"], users.map((u) => [u.user, String(u.requirements), String(u.compliant), String(u.deviations), String(u.securityEvents)])));
+      }
+      const codebases = g.byDimension?.codebases || [];
+      if (codebases.length > 0) {
+        container.append(govTableCard("按代码库", ["代码库", "需求数", "合规数", "偏离次数", "安全事件"], codebases.map((c) => [c.codebase, String(c.requirements), String(c.compliant), String(c.deviations), String(c.securityEvents)])));
+      }
+      const codes = g.byDimension?.codes || [];
+      if (codes.length > 0) {
+        container.append(govTableCard("按事件类型", ["事件", "分类", "次数"], codes.map((c) => [c.label + "（" + c.code + "）", (CFG.govCategoryLabels && CFG.govCategoryLabels[c.category]) || c.category, String(c.count)])));
+      }
+      const evCard = el("div", "rk-card");
+      const codeLabels = Object.fromEntries((codes || []).map((c) => [c.code, c.label]));
+      evCard.append(el("h3", "rk-card-heading", "审计事件明细（最新 " + (g.events?.length ?? 0) + " 条）"));
+      if (!g.events || g.events.length === 0) {
+        evCard.append(el("div", "rk-meta", "没有匹配的审计事件。"));
+      } else {
+        for (const ev of g.events) {
+          const item = el("div", "rk-gov-event");
+          const head = el("div", "rk-gov-event-head");
+          const left = el("div", "rk-chips");
+          const tone = (CFG.govSeverityTones && CFG.govSeverityTones[ev.severity]) || "muted";
+          const sevLabel = (CFG.govSeverityLabels && CFG.govSeverityLabels[ev.severity]) || ev.severity;
+          const catLabel = (CFG.govCategoryLabels && CFG.govCategoryLabels[ev.category]) || ev.category;
+          const evTitle = codeLabels[ev.code] || ev.code;
+          left.append(el("span", "rk-badge rk-tone-" + tone, sevLabel), el("strong", "", evTitle), el("span", "rk-meta", catLabel + " · " + ev.code));
+          head.append(left, el("span", "rk-meta", (ev.at || "").slice(0, 19).replace("T", " ") + " · " + (ev.user || "") + " · " + (ev.machine || "")));
+          item.append(head);
+          if (ev.requirement) {
+            const targetRow = el("div", "rk-meta");
+            const matched = ITEMS.find((it) => it.key === ev.requirement.key || (it.project === ev.requirement.project && it.featureDir.split("/").pop() === ev.requirement.name));
+            if (matched) {
+              const btn = el("button", "rk-gov-link", ev.requirement.project + "/" + ev.requirement.name + "（" + ev.requirement.title + "）");
+              btn.type = "button";
+              btn.onclick = () => openDrawer(matched.key);
+              targetRow.append("需求：", btn);
+            } else {
+              targetRow.textContent = "需求：" + ev.requirement.project + "/" + ev.requirement.name + "（" + ev.requirement.title + "）";
+            }
+            item.append(targetRow);
+          }
+          if (ev.reason) item.append(el("div", "rk-todo", ev.reason));
+          evCard.append(item);
+        }
+      }
+      container.append(evCard);
+    }
+    container.append(el("div", "rk-meta", "导出管理汇报：laoshi governance --report --month " + monthStamp(0) + "；跨机汇总：laoshi governance --export 与 --merge。"));
+  } catch (err) {
+    loading.className = "rk-step-error";
+    loading.textContent = String(err);
+  }
+}
+
 async function loadStatsView(period) {
   statsPeriodState = period || { since: "30d" };
   if (!statsView) return;
   statsView.innerHTML = "";
   const header = el("div", "rk-card");
   header.append(el("h1", "rk-detail-title", "使用统计"));
+  const subTabs = el("div", "rk-chips");
+  for (const t of [
+    { id: "usage", label: "效率与用量" },
+    { id: "governance", label: "合规与安全" },
+  ]) {
+    const tabBtn = el("button", "rk-chip" + (statsSubTab === t.id ? " active" : ""), t.label);
+    tabBtn.type = "button";
+    tabBtn.onclick = () => {
+      statsSubTab = t.id;
+      loadStatsView(statsPeriodState);
+    };
+    subTabs.append(tabBtn);
+  }
+  header.append(subTabs);
+
+  if (statsSubTab === "governance") {
+    statsView.append(header);
+    await renderGovernanceSubView(statsView);
+    return;
+  }
+
   const periods = [
     { label: "最近 30 天", value: { since: "30d" } },
     { label: "本月", value: { month: monthStamp(0) } },

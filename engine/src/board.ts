@@ -10,8 +10,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { apiFile, apiList, apiRun, apiStatus, type ListItem } from "./api.js";
 import { acceptanceText, type Answer, buildChecklist, type Checklist, recordAcceptance, verdictOf } from "./checklist.js";
+import { type AuditCategory, auditEventsFile, readAuditEvents } from "./audit.js";
 import { DEFAULT_CONFIG, loadConfig, type PipelineConfig } from "./config.js";
 import { configView } from "./config-view.js";
+import { loadInstallPolicy } from "./governance-cmd.js";
+import { summarizeGovernance } from "./governance-report.js";
 import { apiHistory, type RequirementHistory } from "./history.js";
 import { defaultConfigPath } from "./locations.js";
 import { scanOutcomes } from "./outcomes.js";
@@ -73,6 +76,7 @@ export interface BoardHandlers {
   submitAcceptance?: (input: { repo: string; featureDir: string; reviewer: string; answers: Answer[] }) => AcceptanceSubmitResult;
   tryRun?: (input: { repo: string; featureDir: string; stop?: boolean }) => Promise<TryResult>;
   stats?: (input: { since?: string | null; month?: string | null }) => unknown;
+  governance?: (input: { since?: string | null; month?: string | null; user?: string | null; project?: string | null; category?: AuditCategory | null }) => unknown;
   config?: (repo?: string | null) => unknown;
   reviewUrl?: (input: { repo: string; featureDir: string; page: "prototype" | "code" | "check"; readOnly: boolean }) => Promise<{ url: string }>;
 }
@@ -250,6 +254,23 @@ export function createBoardServer(options: BoardServerOptions): { server: http.S
         const since = url.searchParams.get("since");
         const month = url.searchParams.get("month");
         sendJson(res, 200, options.handlers.stats({ since, month }));
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/governance") {
+        if (!options.handlers.governance) {
+          sendJson(res, 404, { error: "当前看板未启用合规与安全统计" });
+          return;
+        }
+        const since = url.searchParams.get("since");
+        const month = url.searchParams.get("month");
+        const user = url.searchParams.get("user") || null;
+        const project = url.searchParams.get("project") || null;
+        const category = url.searchParams.get("category") || null;
+        if (category && !["deviation", "security", "policy"].includes(category)) {
+          sendJson(res, 400, { error: "无效的 category 参数" });
+          return;
+        }
+        sendJson(res, 200, options.handlers.governance({ since, month, user, project, category: category as AuditCategory | null }));
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/config") {
@@ -505,6 +526,18 @@ async function main(argv: string[]): Promise<number> {
       scanOutcomes(process.env);
       const file = runsFile(process.env);
       return summarizeRuns(readRuns(file), parsePeriod(input), readEvents(file));
+    },
+    governance: (input) => {
+      scanOutcomes(process.env);
+      const file = runsFile(process.env);
+      return summarizeGovernance({
+        runs: readRuns(file),
+        events: readEvents(file),
+        auditEvents: readAuditEvents(auditEventsFile(process.env)),
+        period: parsePeriod({ since: input.since, month: input.month }),
+        policy: loadInstallPolicy(defaultConfigPath()),
+        filters: { user: input.user, project: input.project, category: input.category },
+      });
     },
     config: (repo) => configView(defaultConfigPath(), repo ?? args.repo ?? null),
     reviewUrl: async ({ repo, featureDir, page, readOnly }) => {
