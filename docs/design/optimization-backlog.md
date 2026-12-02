@@ -98,6 +98,26 @@ laoshi 的手册结构（入口 skill 选手册、先读原则索引、手册步
 
 ---
 
+## 0. 实施状态（2026-12-03）
+
+| PR | 条目 | 状态 |
+| --- | --- | --- |
+| [#79](https://github.com/yiyisf/laoshi/pull/79) | OS1、OS2、OP1、OB4、OB5、OB10 | 已提交，待评审 |
+| [#80](https://github.com/yiyisf/laoshi/pull/80) | OF1～OF5 | 已提交，待评审 |
+| [#81](https://github.com/yiyisf/laoshi/pull/81) | OP2、OP3、OP4、ON2、ON3、ON6 | 已提交，待评审 |
+| [#82](https://github.com/yiyisf/laoshi/pull/82) | OU1～OU4 | 已提交，待评审（OU3 采用"通知带看板链接"，没有做签名的操作链接，理由见 PR） |
+| [#83](https://github.com/yiyisf/laoshi/pull/83) | OB1、OB3、OB6、OB7、OB8、ON5；ON1 大部分（例子地图的例子直接成为验收测试的期望值） | 已提交，待评审 |
+| [#84](https://github.com/yiyisf/laoshi/pull/84) | OB2、OP5 | 已提交，待评审；尚未在真实平台上跑过 |
+| [#85](https://github.com/yiyisf/laoshi/pull/85) | OG1、OG2（草稿，不自动开 PR）、OG3、ON4 | 已提交，待评审 |
+
+暂缓：
+
+- **OS3 拆分大文件**：`pipeline.ts` 和 `ui/web/board.ts` 正在被 #80、#81、#82 修改，现在拆分会让这些 PR 全部冲突。等它们合并后单独做纯重构 PR。
+- **OB9 按模型能力渲染手册**：需要先用 #84 的对话评估在不同模型上拿到数据，再决定哪些手册要出精简版。
+- **ON1 剩余部分**（需求确认时就生成测试代码）：#83 让例子能直接变成验收测试的期望值，实现步骤已经先写验收测试。是否把写测试提前到对话阶段，等评估数据出来再定。
+
+合并顺序建议：#79 → #80 → #81 → #82 → #83 → #84 → #85。各 PR 都基于同一个 main，彼此独立；后合并的如有冲突，多半只在 `bin/req.mjs` 的帮助文字和文档上。
+
 ## 8. 建议的落地顺序
 
 1. **小而确定的改动**：OS1（列表缓存与常驻进程）、OP1（提示词覆盖检测）、OB4 和 OB5（手册各改一两句）
