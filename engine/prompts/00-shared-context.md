@@ -52,13 +52,14 @@
 **记录不显而易见的决定。** 你做出的选择如果换一个人可能会做得不同，就在 `decisions.tsv` 末尾追加一行。例如：spec 没写明而你采用的理解、方案中在几种做法里选了一种、实现时偏离了方案、驳回了一条评审意见、决定某个问题不修。这是一个用制表符分隔的文件，第一行是表头（文件不存在就先写表头）：
 
 ```text
-time	step	ref	decision	alternatives	reason	kind	needs_human
+time	step	ref	decision	alternatives	reason	kind	needs_human	principle
 ```
 
 - `time`：`YYYY-MM-DD HH:MM`；`step`：步骤名和轮次，如 `代码评审 第2轮`；`ref`：相关的 FR/AC/CR 编号或文件，没有就写 `-`
 - `decision`：做了什么选择；`alternatives`：放弃了什么；`reason`：为什么。三列都写一句话，不要换行，不要使用制表符
 - `kind`：`假设` / `取舍` / `偏离方案` / `驳回意见` / `不修复`
 - `needs_human`：`yes` 或 `no`。会影响需求方能看到的结果、或者你没有把握的，写 `yes`，最终报告会把这些交给人确认
+- `principle`：这个选择是哪条工作原则促成的，写原则的名称（如"只做这个需求""别卡在等人"）；不是因为某条原则才这样选的写 `-`。文件已有 8 列的表头时，在表头末尾补上这一列
 
 显而易见、不影响结果的选择不用记。
 

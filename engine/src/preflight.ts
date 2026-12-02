@@ -33,6 +33,11 @@ export interface LaunchArgs {
   list: boolean;
   /** --card-fields: what /laoshi confirms with the spec for the external systems (card.json). */
   cardFields?: boolean;
+  /** O-B1: print the conversation's facts (--chat-next). */
+  chatNext?: boolean;
+  /** O-B1: check whether the interview or the spec can end (--chat-check). */
+  chatCheck?: "interview" | "spec" | null;
+  json?: boolean;
   /** 1.14 --track: register a requirement being aligned, before the pipeline runs (shown in the plugin). */
   track?: boolean;
   /** 1.14 --review-fix: a person's code review asked for changes; a new attempt handles them. */

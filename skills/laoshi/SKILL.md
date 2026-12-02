@@ -68,6 +68,8 @@ metadata:
 
 | 做什么 | 命令 |
 | --- | --- |
+| 对话现状 | `node "{{PIPELINE_LAUNCHER}}" --chat-next [--feature <功能目录>]`：工作区怎么用、项目是否接入、默认执行方式；带功能目录时还有需求到了哪一步、下一步做什么。手册说"运行对话现状命令"时用它，按输出进行 |
+| 检查能否结束 | `node "{{PIPELINE_LAUNCHER}}" --chat-check interview\|spec --feature <功能目录> [--profile quick]`：访谈（例子地图）或需求说明能不能结束；退出码 1 时按列出的问题继续 |
 | 登记需求 | `node "{{PIPELINE_LAUNCHER}}" --feature <功能目录> --track`（建好功能目录后立即执行，需求总览里从"对齐中"就能看到这个需求） |
 | 需求说明审阅 | `node "{{PIPELINE_LAUNCHER}}" --feature <功能目录> --spec-review` |
 | 卡片字段 | `node "{{PIPELINE_LAUNCHER}}" --card-fields` |
