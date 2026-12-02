@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProfileName, RequirementType } from "./config.js";
+import { matchesPath } from "./gate.js";
 
 export const EXTENSION_HOOKS = [
   "design",
@@ -105,27 +106,6 @@ export function placementOf(step: Pick<ExtensionBase, "after" | "before">): { po
   return step.before ? { position: "before", hook: step.before } : { position: "after", hook: step.after as ExtensionHook };
 }
 
-/** Glob ("**", "*", "?") to a regular expression over "/"-separated relative paths. */
-export function globToRegExp(glob: string): RegExp {
-  let re = "";
-  const g = glob.replace(/\\/g, "/").replace(/^\.\//, "");
-  for (let i = 0; i < g.length; i++) {
-    const c = g[i];
-    if (c === "*") {
-      if (g[i + 1] === "*") {
-        i++;
-        if (g[i + 1] === "/") {
-          i++;
-          re += "(?:.*/)?";
-        } else re += ".*";
-      } else re += "[^/]*";
-    } else if (c === "?") re += "[^/]";
-    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  // A directory name matches everything under it.
-  return new RegExp(`^${re}(?:/.*)?$`);
-}
-
 /** Whether `when` holds for these files and UI flag; unknown facts (null) never hold. */
 export function whenHolds(when: ExtensionWhen | undefined, facts: { files: string[] | null; uiChange: boolean | null }): { holds: boolean; why: string } {
   if (!when) return { holds: true, why: "" };
@@ -135,8 +115,8 @@ export function whenHolds(when: ExtensionWhen | undefined, facts: { files: strin
   }
   if (when.paths && when.paths.length > 0) {
     if (!facts.files || facts.files.length === 0) return { holds: false, why: "没有改动或计划改动的文件可以比对" };
-    const res = when.paths.map(globToRegExp);
-    const hit = facts.files.find((f) => res.some((r) => r.test(f.replace(/\\/g, "/"))));
+    // The same path rules as the quality gate's checks and the scope check (gate.ts).
+    const hit = facts.files.find((f) => when.paths!.some((p) => matchesPath(f.replace(/\\/g, "/"), p)));
     if (!hit) return { holds: false, why: `改动的文件都不匹配 ${when.paths.join("、")}` };
     return { holds: true, why: `${hit} 匹配` };
   }

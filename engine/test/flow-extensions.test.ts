@@ -8,7 +8,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { apiStatus } from "../src/api.js";
 import { DEFAULT_CONFIG } from "../src/config.js";
-import { globToRegExp, validateExtensions, whenHolds } from "../src/extensions.js";
+import { validateExtensions, whenHolds } from "../src/extensions.js";
+import { matchesPath } from "../src/gate.js";
 import { describeFlow } from "../src/flow.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -41,11 +42,11 @@ test("扩展配置（O-F1～O-F4）：before / when / review / human 的校验",
 });
 
 test("执行条件（O-F3）：路径模式与是否改界面；事实不明时不执行", () => {
-  assert.ok(globToRegExp("db/migrations/**").test("db/migrations/2026/x.sql"));
-  assert.ok(globToRegExp("**/*.sql").test("a/b/c.sql"));
-  assert.ok(globToRegExp("**/*.sql").test("c.sql"));
-  assert.ok(globToRegExp("src").test("src/a.ts"));
-  assert.ok(!globToRegExp("src/*.ts").test("src/a/b.ts"));
+  assert.ok(matchesPath("db/migrations/2026/x.sql", "db/migrations/**"));
+  assert.ok(matchesPath("a/b/c.sql", "**/*.sql"));
+  assert.ok(matchesPath("c.sql", "**/*.sql"));
+  assert.ok(matchesPath("src/a.ts", "src"));
+  assert.ok(!matchesPath("src/a/b.ts", "src/*.ts"));
   assert.equal(whenHolds({ paths: ["db/**"] }, { files: ["src/a.ts", "db/m.sql"], uiChange: null }).holds, true);
   assert.equal(whenHolds({ paths: ["db/**"] }, { files: ["src/a.ts"], uiChange: null }).holds, false);
   assert.equal(whenHolds({ paths: ["db/**"] }, { files: null, uiChange: null }).holds, false);
