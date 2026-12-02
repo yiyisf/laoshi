@@ -2,7 +2,8 @@
 
 - 状态：提议（待评审）
 - 日期：2026-12-02
-- 关联：[ADR 0009](../adr/0009-team-server-identity.md)、[ADR 0007](../adr/0007-one-install-many-repos.md)、[架构](architecture.md)
+- 关联：[ADR 0009](../adr/0009-team-server-identity.md)、[ADR 0007](../adr/0007-one-install-many-repos.md)、[组织治理（0.4）](governance.md)、[架构](architecture.md)
+- 验证：§11 的待验证项已在独立的 Paseo 0.18.2 daemon 上实测（2026-12-02），结论见 §11、§12
 
 ## 1. 背景与目标
 
@@ -39,8 +40,9 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
         │  HTTPS + Kerberos（SPNEGO，无感）
         ▼
 反向代理（Apache httpd + mod_auth_gssapi，或 Windows Server 上的 IIS）
-  ├─ /            → laoshi serve（127.0.0.1:7300）   代理写入 X-Remote-User
-  └─ /paseo/      → Paseo daemon 与 Web UI（127.0.0.1:6767）  只允许域用户访问
+  ├─ laoshi.corp.example.com → laoshi serve（127.0.0.1:7300）   代理写入 X-Remote-User
+  └─ paseo.corp.example.com  → Paseo daemon 与 Web UI（127.0.0.1:6767）
+                                只允许域用户访问；代理注入 daemon 密码，使用者不需要知道它
         │
 内网服务器（Linux，服务账号 laoshi）
   ├─ Paseo daemon（systemd，只监听 127.0.0.1，开启密码）
@@ -53,6 +55,8 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
 要点：
 
 - laoshi 和 Paseo 都**只监听本机地址**，所有外部访问都经过代理，代理负责认证，laoshi 只信任代理给的用户名。
+- **Paseo 用单独的主机名，不能挂在路径前缀下**：Web UI 的资源路径是绝对路径（`/_expo/...`、`/manifest.json`），放在 `/paseo/` 下会加载失败（实测）。daemon 用 `PASEO_HOSTNAMES=paseo.corp.example.com` 允许这个主机名；不在名单里的 Host 返回 403。
+- **daemon 密码由代理注入**：代理在认证通过后加上 `Authorization: Bearer <密码>`，并删掉客户端自带的 `Authorization` 和 `paseo.bearer.*` 子协议。实测不带密码的客户端经代理可以连接、直连被拒绝；浏览器版 Web UI 只在 daemon 拒绝时才提示输入密码，所以使用者看不到密码框。daemon 还会拒绝跨站的 `Origin`（实测 403）。
 - 提交、推送、建合并请求用**机器人 git 账号**，提交说明和合并请求里写明需求方；agent 环境里没有任何个人凭据。
 - 机器规格参考：并发 3～4 个流水线（`maxConcurrentPipelines`），8 核 32 GB 起步，磁盘按"仓库数 × 每仓库 worktree 数"估算。
 
@@ -76,9 +80,22 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
      RequestHeader unset X-Remote-User early
      RequestHeader set X-Remote-User "expr=%{REMOTE_USER}"
    </Location>
-   ProxyPass        /paseo/ ws://127.0.0.1:6767/ upgrade=websocket
    ProxyPass        /       http://127.0.0.1:7300/
    ```
+
+   Paseo 用另一个虚拟主机（`paseo.corp.example.com`），认证部分相同，另外注入密码：
+
+   ```apache
+   <Location />
+     # （与上面相同的 GSSAPI 认证配置）
+     RequestHeader unset Authorization early
+     RequestHeader set Authorization "Bearer ${PASEO_DAEMON_PASSWORD}"
+   </Location>
+   ProxyPreserveHost On
+   ProxyPass / http://127.0.0.1:6767/ upgrade=websocket
+   ```
+
+   daemon 启动时设置 `PASEO_HOSTNAMES=paseo.corp.example.com`。客户端可能在 WebSocket 子协议里带 `paseo.bearer.*`（只有输过密码的浏览器才会带），代理不需要特别处理：注入的请求头已经能通过认证。
 
    只用 Kerberos，不开 NTLM 和用户名密码回退：Mac 不支持 NTLM 集成认证，回退到密码框会让体验变差。
 3. Windows Server 上也可以用 IIS（Windows 身份验证 + ARR 反向代理），效果相同。
@@ -112,9 +129,10 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
 | `createdBy` | `.pipeline/tracked.json`、安装根索引 `index/<key>.json`（`IndexEntry`） | 登记需求时（`--track`），取 `userOf()` |
 | `owner` | `.pipeline/owner.json`（已有，X5 转交） | 转交、认领、管理员指派时 |
 | `requester` | `source.json`（已有，卡片提出人） | 从卡片开始的需求 |
-| `user` | 使用记录、事件记录（已有） | 每次运行、每个操作；服务模式下取识别出的使用者 |
+| `startedBy` | `.pipeline/state.json`（已有） | 启动流水线时；`ListItem.startedBy` 已经对外提供 |
+| `user`、`actor` | 使用记录、事件记录、审计记录 `audit/events.jsonl`（0.4 G1，已有） | 每次运行、每个操作；服务模式下取识别出的使用者 |
 
-- **"我的需求"**：`createdBy`、当前负责人（`owner`，没有转交时就是 `createdBy`）、`requester` 三者之一是我。
+- **"我的需求"**：`createdBy`、`startedBy`、当前负责人（`owner`，没有转交时就是 `createdBy`）、`requester` 之一是我。实测登记需求后 `ListItem.startedBy` 为 `null`、索引里也没有使用者，所以要在登记时补上 `createdBy`。
 - **未认领**：`createdBy` 为空，或者等于服务账号（`server.serviceUser`）。通常是有人绕过看板、直接在 Paseo 里开了对话。
 - 看板上的操作（回复、确认方案、验收、改需求、转交）一律记录识别出的使用者。现在验收人默认写成"需求方"（`board.ts` 的 `/api/acceptance`），改成使用者账号。
 - 对外契约按 ADR 0004 只加字段，不改已有字段，仍为 `schema: 1`。
@@ -129,6 +147,7 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
 | 认领 | 只能认领"未认领"的 | 可以指派给任何人 |
 | 转交 | 自己的需求可以转交给别人 | 全部 |
 | 统计 `/api/stats` | 只看自己的 | 全部，可按人汇总 |
+| 合规与安全 `/api/governance`（0.4 G3） | 只看自己的需求和事件 | 全部，可按人、代码库筛选 |
 | 配置查看 `/api/config` | 不可见 | 可见 |
 | `/api/session-requirement`（按对话查需求） | 只返回自己的需求 | 全部 |
 
@@ -152,7 +171,7 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
    });
    ```
 
-3. 看板跳转到 Paseo Web UI 中的这个对话（经代理的 `/paseo/`），使用者在那里完成需求对齐。
+3. 看板跳转到 Paseo Web UI 中的这个对话：`https://paseo.corp.example.com/h/<serverId>/agent/<agentId>`（实测这个路由能打开）。`serverId` 从 daemon 的服务器信息消息里读取（`getLastServerInfoMessage().serverId`，与现在读 daemon 版本是同一个通道），也可以在服务启动时读 `<PASEO_HOME>/server-id`。
 4. 对话里执行"登记需求"（`--track`）时，`userOf()` 读到 `LAOSHI_USER`，写入 `createdBy`；之后启动流水线，引擎进程也继承这个环境变量，使用记录自动标记为这个使用者。**引擎几乎不用改。**
 5. 之后的进度、回答问题、验收都在看板上进行。
 
@@ -176,7 +195,7 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
     "admins": ["zhangsan", "lisi"],
     "adminPasswordEnv": "LAOSHI_ADMIN_PASSWORD",
     "serviceUser": "laoshi",
-    "paseoWebUrl": "https://laoshi.corp.example.com/paseo/",
+    "paseoWebUrl": "https://paseo.corp.example.com/",
     "chatAgent": { "provider": "claude/CHANGE-ME", "modeId": "default" },
     "repos": [{ "name": "shop-web", "path": "/srv/laoshi/repos/shop-web" }]
   }
@@ -201,6 +220,7 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
 | `engine/src/api.ts` | `ListItem.createdBy`；新增 `isMine(item, user)`、`claim`、`assign` |
 | `engine/src/board.ts` | 可配置监听地址；使用者识别中间件；按 §6 过滤和返回 403；管理员视图；操作记录写使用者 |
 | `engine/src/handover.ts` | 复用来实现认领和指派（历史里记录 `by`） |
+| `engine/src/audit.ts`、`governance.ts` | 服务模式下看板触发的操作把识别出的使用者写进 `actor` 和 `user`；`/api/governance` 按 §6 过滤 |
 | `engine/src/config.ts` | `server` 配置的类型、默认值和校验 |
 | 新增 `engine/src/serve.ts` | `laoshi serve`：常驻进程、新建需求（调用 Paseo SDK）、认领 |
 | `ui/web/board.ts` | "我的 / 全部 / 未认领"切换（只有管理员看得到"全部"）、新建需求、认领按钮 |
@@ -211,33 +231,34 @@ Paseo 本身没有多用户：daemon 只有一个共享密码，agent 以启动 
 
 | 阶段 | 内容 | 用时 |
 | --- | --- | --- |
-| S0 探针 | §11 中的待验证项，尤其是 1～3 | 2～3 天 |
+| S0 探针 | §11 中的待验证项 | ✅ 已完成（2026-12-02），只剩 Mac Kerberos 和真实浏览器渲染放到 S5 |
 | S1 身份 | `laoshi serve`；`header` 和 `ask` 两种识别方式；`createdBy`；操作记录写使用者 | 1 周 |
 | S2 权限 | 服务端过滤和 403；管理员视图；认领和指派；场景测试（模拟代理头） | 1 周 |
 | S3 新建需求 | 通过 SDK 创建对话（`env`、`labels`）；跳转到 Paseo Web UI | 1 周 |
 | S4 部署 | 代理配置样例（Apache、IIS）、systemd 配置、仓库登记、`doctor` 检查、部署文档 | 1 周 |
 | S5 走查 | Windows 和 Mac 各一台客户端；两个人同时提需求并运行（顺带完成 U10）；核对按人统计 | 0.5～1 周 |
 
-## 11. 待验证项（S0）
+## 11. 待验证项与实测结论
 
-| # | 待验证 | 不成立时的办法 |
+2026-12-02 在本机另起一个 Paseo 0.18.2 daemon（独立的 `PASEO_HOME` 和端口，不影响已有的 daemon），配合一个模拟 Apache 的小代理实测：
+
+| # | 待验证 | 结论 |
 | --- | --- | --- |
-| 1 | `agents.create` 的 `env` 能传到 agent 执行的 shell 中（skill 里的命令能读到 `LAOSHI_USER`） | 改为在初始提示词里带上使用者，让 skill 在登记需求时显式传入 `--user`；同时用 `labels` 反查 |
-| 2 | Paseo Web UI 经过 `/paseo/` 前缀反向代理（含 WebSocket）能正常工作；以及打开某个特定对话的链接格式 | 改用单独的子域名 `paseo.corp.example.com` 代理 |
-| 3 | 浏览器里的 Paseo Web UI 怎样提交 daemon 密码：能否由代理在认证后注入，使使用者不必知道密码 | 第一版把密码告诉团队成员（代理已经限制只有域用户能访问），第二版再处理 |
-| 4 | 把 `/laoshi` 作为初始提示词，在服务账号下的 Claude Code 等 agent 中能触发 skill | 初始提示词改为"请按 laoshi skill 处理：…" |
-| 5 | SDK 0.18.2 与目标 daemon 版本的完整功能（`npm run smoke`） | 见 §12 |
-| 6 | Mac 上 Safari 和 Chrome 的 Kerberos 实际表现（是否绑定 AD 或使用 SSO 扩展） | 按 IT 的实际方案补充客户端配置说明 |
+| 1 | `agents.create` 的 `env` 能传到 agent 执行的 shell 中 | ✅ agent 的 shell 读到了 `LAOSHI_USER`；`labels` 也保存了，可以用 `paseo ls --label laoshi.user=<账号>` 筛选 |
+| 2 | Paseo Web UI 经过 `/paseo/` 前缀反向代理 | ❌ 资源路径是绝对路径，前缀方式不可行；**改用单独的主机名**，daemon 设置 `PASEO_HOSTNAMES`（实测经代理用外部主机名访问 Web UI 返回 200，WebSocket 连接成功；直连时伪造的 Host 返回 403） |
+| 2 | 打开某个特定对话的链接 | ✅ `/h/<serverId>/agent/<agentId>` |
+| 3 | 代理注入 daemon 密码，使用者不需要知道 | ✅ 不带密码的客户端经代理可以连接，直连被拒绝；浏览器的 WebSocket 握手（同站 Origin）经代理成功，跨站 Origin 返回 403。真实浏览器里渲染 Web UI 没有测（本机的无头 Chromium 缺少系统库），放到 S5 走查 |
+| 4 | 把 `/laoshi` 作为初始提示词能触发 skill | ✅ 用项目级的探针 skill 实测：`/laoshi-probe 给登录页加验证码` 触发了 skill，参数和 `LAOSHI_USER` 都读到了 |
+| 5 | SDK 0.18.2 与 0.18 daemon 的完整功能 | ✅ 见 §12 |
+| 6 | Mac 上 Safari 和 Chrome 的 Kerberos 实际表现 | ⏳ 需要公司 AD 环境，放到 S5 走查 |
 
-## 12. Paseo SDK 版本
+## 12. Paseo SDK 与 daemon 版本
 
-- 本分支已把 `@getpaseo/client` 从 `0.11.x` 升级到 `0.18.2`（npm 上的 `latest`）；插件的类型依赖（`client`、`plugin`、`protocol`）同步升级到 `0.18.2`。
-- 已确认：
-  - laoshi 的类型检查、插件的类型检查都通过；
-  - laoshi 用到的内部 `DaemonClient` 方法（工作区脚本、定时任务、`getLastServerInfoMessage`）在 0.18.2 中仍然存在（移到了 `daemon-client-core`，并重新导出）；
-  - 0.18.2 包含兼容旧 daemon 的逻辑（`compat/legacy-provider-options`）；
-  - 0.18.2 能和本机的 0.15.4 daemon 完成连接握手（返回了正确的"需要密码"错误）。
-- 还没有确认：在真实的 0.11～0.17 daemon 上完整跑一遍 `npm run smoke`；0.18 daemon 下的完整流程。所以 `package.json` 中声明的 `reqKit.paseo` 支持范围暂时保持 `<0.18.0`，等 S0 用 0.18 daemon 跑通 smoke 之后再放宽到 `<0.19.0`。团队服务部署建议直接使用 Paseo 0.18。
+- `@getpaseo/client` 从 `0.11.x` 升级到 `0.18.2`；插件的类型依赖（`client`、`plugin`、`protocol`）同步升级。laoshi 用到的内部 `DaemonClient` 方法在 0.18 中移到了 `daemon-client-core`，仍然重新导出；SDK 内含兼容旧 daemon 的逻辑。
+- 实测（Paseo 0.18.2 daemon）：`npm run smoke -- check` 通过（两个角色的 agent 都能写文件、执行命令）；`laoshi doctor` 通过；laoshi 插件安装后为 `running`，`req.version`、`req.list`、`req.models` 三个 RPC 返回正常，登记的需求能在插件里列出。
+- 实测中发现：插件清单 `paseo-plugin.json` 原来声明 `<0.18.0`，**0.18 daemon 会拒绝安装 laoshi 插件**。已与 `package.json` 的 `reqKit.paseo` 一起放宽到 `>=0.11.0 <0.19.0`。
+- SDK 0.18.2 与 0.15.4 daemon 能完成连接握手；0.11～0.17 daemon 上的完整 smoke 没有重新跑（SDK 声明跨版本协议兼容）。
+- 团队服务部署使用 Paseo 0.18。
 
 ## 13. 风险
 
