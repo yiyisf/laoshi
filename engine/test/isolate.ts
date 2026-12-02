@@ -20,4 +20,10 @@ if (process.platform === "win32") {
 // LAOSHI_HOME and LAOSHI_PLATFORM would win over the isolated environment tests expect.
 delete process.env.LAOSHI_HOME;
 delete process.env.LAOSHI_PLATFORM;
+// Running the tests inside an agent platform's chat (Paseo, dsh, 摸高) gives them that chat's
+// variables (PASEO_AGENT_ID, DSH_SESSION_ID, AIMAX_SESSION_ID…): the engine would take the
+// chat as the pipeline's origin. Tests that need one set it themselves.
+for (const name of Object.keys(process.env)) {
+  if (/^(PASEO|DSH|AIMAX)_/.test(name)) delete process.env[name];
+}
 if (!process.env.REQ_KIT_HOME) process.env.REQ_KIT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "req-kit-test-home-"));
