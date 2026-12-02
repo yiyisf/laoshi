@@ -106,3 +106,18 @@
 | `teamConfig` | `null` | 团队配置文件的路径 |
 | `requiredVersion` | `null` | 团队或项目期望的 laoshi 版本范围，例如 `">=0.1.0 <1"`；只提醒不阻止 |
 | `waitChunkSeconds`、`permissionPollSeconds` | 600、30 | 等待步骤 agent 的分段长度、检查权限批准的间隔 |
+
+## 组织治理策略（0.4，仅限本机或团队配置）
+
+`policy` 属于安装级 / 团队级基线（不允许项目 `.laoshi.json` 覆盖）。0.4 仅支持只报告模式，不会阻断流水线或让 `laoshi doctor` 失败；审计记录说明见 [合规与安全审计事件](/reference/contracts/audit-event) 与 [组织治理设计](/reference/design/governance)。
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `policy.mode` | `"off"` | `"off"` 关闭组织策略判定（仍客观记录基础流程偏离与安全事件）；`"report"` 开启只报告提醒并写入 `policy_mismatch` |
+| `policy.requireQualityGate` | `false` | 为 `true` 时，未配置质量门 `checks` 的项目触发提醒 |
+| `policy.requireDesignApproval` | `"off"` | 方案确认点最低要求（`"off"` / `"ui"` / `"always"`） |
+| `policy.requireHumanReview` | `[]` | 要求必须有人工评审或验收记录的档位数组，如 `["standard"]` |
+| `policy.requireExtensions` | `[]` | 要求生效配置必须包含的扩展 ID 列表 |
+| `policy.allowedModels` | `null` | 允许使用的模型通配符白名单（如 `["claude/*", "codex/*"]`），`null` 表示不限制 |
+| `policy.maxBudgetTokens` | `null` | 单需求 token 预算上限上限（正整数），`null` 表示不限 |
+| `policy.approvals` | `null` | 期望的适配器审批策略（`"ask"` / `"allow"`），`null` 表示不检查 |
