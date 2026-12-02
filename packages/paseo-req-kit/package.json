@@ -1,0 +1,25 @@
+{
+  "name": "paseo-req-kit",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "description": "req-kit 2.0 过渡兼容薄分发包：将 req / req-kit / paseo-req-kit / start-pipeline 与 /req* skill 转发到 laoshi。",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "req": "bin/shim.mjs",
+    "req-kit": "bin/shim.mjs",
+    "paseo-req-kit": "bin/shim.mjs",
+    "start-pipeline": "bin/start-pipeline-shim.mjs"
+  },
+  "dependencies": {
+    "@yiyi_zhang/laoshi": "^1.0.0"
+  },
+  "files": [
+    "bin/",
+    "skills/",
+    "README.md"
+  ]
+}
