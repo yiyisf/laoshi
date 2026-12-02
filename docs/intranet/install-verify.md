@@ -276,3 +276,12 @@ node node_modules\tsx\dist\cli.mjs engine\src\eval.ts --case text-utils-tb --con
 3. 删除 laoshi 程序目录；安装根（配置、使用记录）不再需要时也可以删除。
 
 样例项目可以直接删除。
+
+## 8. 内网文档站与离线文档同步
+
+1. **本机零运维离线阅读**：每个 npm 正式版与 Windows 离线压缩包已自带打包好的静态站点 `site-dist/`。在无外网环境下直接执行 `laoshi docs [--port <端口>]`，即可在本机浏览器打开完整文档站。
+2. **团队内网静态站点同步（Git Pages / Nginx）**：如需部署团队共用的内网文档站，在有 Git/npm 内网镜像的构建机按以下步骤生成静态产物并推送：
+   - 同步仓库原始文档并检查失效链接：`node site/scripts/sync-docs.mjs --check`
+   - 安装文档站依赖并按部署子路径构建（例：`/laoshi/`）：`cd site && npm ci --no-audit --no-fund && BASE_URL=/laoshi/ npm run build`
+   - 将生成的 `site/.vitepress/dist/` 部署到内网 Nginx 或内网 Git Pages 分支。
+   - **过渡期建议**：与旧 `req-kit` 文档站通过子路径并存（如保留旧站点根路径，新增 `/laoshi/`），待 `laoshi` 全面切换后再统一替换。

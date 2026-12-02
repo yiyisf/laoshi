@@ -11,11 +11,11 @@ laoshi 有三类入口：在平台对话中使用的 **skill**，终端中的 **
 | `/laoshi-doctor` | 体检：安装、配置、平台、当前项目 | 任何人 |
 | `/laoshi-retro` | 复盘：需求做完后回顾返工、中断和变更，把改进落到 CI、配置、项目说明或提示词 | 开发同事 |
 
-Pi 中写作 `/skill:req`。同一个对话里，之后的"做到哪了""先停一下""继续开发""开始测试验证""我要验收"不需要再带 `/laoshi`。
+Pi 中写作 `/skill:laoshi`（安装 `paseo-req-kit` 2.0 薄分发包时亦兼容 `/req*` 过渡转发）。同一个对话里，之后的"做到哪了""先停一下""继续开发""开始测试验证""我要验收"不需要再带 `/laoshi`。
 
-## req 命令
+## laoshi 命令
 
-安装后提供 `req`（同名命令 `laoshi`，避免和其他工具冲突）。Windows PowerShell 受执行策略限制时用 `req.cmd`。
+安装后提供 `laoshi`（保留 `req`、`req-kit`、`paseo-req-kit` 为别名）。Windows PowerShell 受执行策略限制时用 `laoshi.cmd` 或 `req.cmd`。
 
 ### 在项目目录中
 
@@ -28,7 +28,7 @@ Pi 中写作 `/skill:req`。同一个对话里，之后的"做到哪了""先停�
 | `laoshi approve <需求>` | 需求方看过 `preview.md` 并确认后，从方案确认点继续开发 |
 | `laoshi verify <需求> [--verify-env local\|deployed] [--defects fix\|handback\|report]` | 研发完成后开始测试验证（分阶段执行时） |
 | `laoshi start <需求> [--profile quick\|standard] [--phases gated] [--at 22:00]` | 启动流水线（通常由 `/laoshi` 在对话中启动） |
-| `laoshi digest [--notify]` | 项目的需求总览；`--notify` 同时发到外部通知 |
+| `laoshi digest [--notify] [--with-governance]` | 项目的需求总览；`--notify` 同时发到外部通知，`--with-governance` 附带近期合规率与安全事件摘要 |
 | `laoshi digest --schedule "0 9 * * 1"` | 让平台按时间表发送需求总览；取消：`laoshi digest --cancel <ID>` |
 | `laoshi sync <需求>` | 把需求同步到对接的外部系统：补发没有成功的调用、补建卡片、更新状态 |
 | `laoshi integration test [需求]` | 显示对接外部系统时每个事件会执行的命令，不真正调用 |
@@ -40,7 +40,7 @@ Pi 中写作 `/skill:req`。同一个对话里，之后的"做到哪了""先停�
 | `laoshi factory once \| run \| start \| stop \| status \| service` | 接单器：定时为标题带 `[AI]` 的新卡片开始需求、转达需求方的回复；`once` 检查一次，`start`/`stop` 后台运行，`service` 给出作为系统服务运行的写法 |
 | `laoshi index --rebuild [目录…]` | 把这些仓库中运行过的需求登记进本机的需求索引（索引缺失的需求用） |
 
-### 使用统计（任何目录）
+### 使用统计与合规（任何目录）
 
 | 命令 | 作用 |
 | --- | --- |
@@ -48,6 +48,9 @@ Pi 中写作 `/skill:req`。同一个对话里，之后的"做到哪了""先停�
 | `laoshi stats --report [--out 目录]` | 生成汇报用的 `.md` 汇总和 `.csv` 明细 |
 | `laoshi stats --export [文件]` | 导出本机的运行记录 |
 | `laoshi stats --merge <文件…> --report` | 汇总几台机器的导出 |
+| `laoshi governance [--since 30d] [--month 2026-12] [--by user\|codebase\|requirement] [--user <人>] [--project <项目>] [--category deviation\|security\|policy]` | 0.4 起。本机流程合规与安全事件汇总；`--json`、`--csv`、`--report [--out 目录]` 生成汇总报告与 UTF-8 BOM 明细表 |
+| `laoshi governance --export [文件]`、`--merge <文件…> --report` | 导出并跨机幂等合并团队合规审计与使用记录（导出格式兼容 `laoshi stats --merge`） |
+| `laoshi board [--port <端口>] [--repo <目录>] [--read-only] [--no-open]` | 打开共享 Web 需求看板（含需求详情、使用统计与合规安全视图） |
 | `laoshi index [--prune]` | 本机记录的需求；`--prune` 移除目录已不在的 |
 | `laoshi api <命令> …` | 给程序用的 JSON 输出，见 [laoshi api](./contracts/cli-json) |
 
@@ -60,9 +63,12 @@ Pi 中写作 `/skill:req`。同一个对话里，之后的"做到哪了""先停�
 | `laoshi install --platform <平台> [选项]` | 安装或更新：安装级配置、按平台渲染的 skill、平台需要的插件，见下面的"安装" |
 | `laoshi install --check`、`--uninstall` | 只检查不改动；移除 laoshi 装的 skill 和插件（保留安装根） |
 | `laoshi docs [--port <端口>] [--no-open]` | 在本机打开这个版本的文档站点（不需要外网） |
-| `laoshi doctor [--no-project]` | 体检：安装、配置、平台、各角色的模型、当前项目 |
+| `laoshi doctor [--no-project]` | 体检：安装、配置、平台、各角色的模型、当前项目与组织策略提醒 |
+| `laoshi diagnose <需求> [--out <目录>]` | 导出已脱敏的诊断包（状态、日志、步骤输出与事件），方便排查问题 |
 | `laoshi configure` | 配置向导：为 builder、reviewer 和备用模型选择 agent |
 | `laoshi configure --auto` | 不提问，按推荐选好（安装时自动运行） |
+| `laoshi plugin install [--yes] \| status \| remove` | 管理 Paseo 需求插件（自动部署、加载与卸载） |
+| `laoshi migrate [--apply \| --rollback] [--from <目录>] [--to <目录>]` | 从 `req-kit` 1.x（`~/.req-kit`）预览、迁移到 `~/.laoshi` 或无损回滚 |
 | `laoshi reply <需求> <回复>` | 把回答或方案意见转给需求的对话（插件"等你处理"用它） |
 | `laoshi upgrade [版本] [--registry <地址>]` | 从 npm 升级到最新版本（或指定版本，也用于回退），再运行新版本的 `laoshi install` |
 | `laoshi check` | 检查安装状态 |
