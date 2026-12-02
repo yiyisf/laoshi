@@ -675,11 +675,23 @@ export function apiMain(argvIn: string[], cwd = process.cwd()): unknown {
       });
     }
     default:
-      throw new ApiError("bad_arguments", `没有 "${command ?? ""}" 这个 api 命令。可用：version、list、status、history、file、stats、governance、index、run、models、set-agents、config、review-url`);
+      throw new ApiError("bad_arguments", `没有 "${command ?? ""}" 这个 api 命令。可用：version、list、status、history、file、stats、governance、index、run、models、set-agents、config、review-url、serve`);
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename) && process.argv[2] === "serve") {
+  // O-S1: answer many calls from one process (platform plugins).
+  const { serve } = await import("./api-serve.js");
+  await serve({
+    input: process.stdin,
+    output: process.stdout,
+    apiMain,
+    codeOf: (error) => (error instanceof ApiError ? error.code : "failed"),
+    schema: API_SCHEMA,
+    idleMs: Number(process.env.LAOSHI_API_SERVE_IDLE_MS) || undefined,
+  });
+  process.exit(0);
+} else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   let code = 0;
   let out: Record<string, unknown>;
   try {

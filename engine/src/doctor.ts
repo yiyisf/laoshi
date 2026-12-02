@@ -15,7 +15,8 @@ import { evaluateConfigPolicy } from "./governance.js";
 import { gitInfo } from "./git.js";
 import { discoverSiblingRepos, MAX_JOINT } from "./joint.js";
 import { codebaseOf, userOf } from "./identity.js";
-import { defaultConfigPath, homeOf, KIT_ROOT, kitPackageName, kitVersion } from "./locations.js";
+import { defaultConfigPath, homeOf, KIT_ROOT, kitPackageName, kitVersion, localPromptsDir, PROMPTS_DIR } from "./locations.js";
+import { overrideFindings } from "./prompt-overrides.js";
 import { PROJECT_DIR } from "./prompts.js";
 import { readProjectServices, SERVICES_FILE } from "./builtin/project-services.js";
 import { CAPABILITIES, type CapabilityName, type DoctorTools, type PlatformAdapter, SOURCE_LABELS, sourceOf } from "./platform.js";
@@ -418,6 +419,14 @@ function capabilities(adapter: PlatformAdapter): void {
   }
 }
 
+/** O-P1: this machine's prompt overrides, and whether the shipped prompts changed under them. */
+function promptOverrides(): void {
+  const findings = overrideFindings(PROMPTS_DIR, localPromptsDir());
+  if (findings.length === 0) return;
+  section("本机提示词覆盖（prompts.local）");
+  for (const f of findings) report(f.level, f.text, f.fix);
+}
+
 async function main(): Promise<number> {
   const { values } = parseArgs({
     args: process.argv.slice(2),
@@ -441,6 +450,7 @@ async function main(): Promise<number> {
   else if (adapter.doctorPlatform) await adapter.doctorPlatform({ config, configPath, tools: { report, info } });
   else console.log("（没有要检查的项目）");
   capabilities(adapter);
+  promptOverrides();
   if (repo) project(repo, adapter);
 
   console.log("");

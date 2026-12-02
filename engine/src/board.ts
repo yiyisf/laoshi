@@ -16,6 +16,7 @@ import { configView } from "./config-view.js";
 import { loadInstallPolicy } from "./governance-cmd.js";
 import { summarizeGovernance } from "./governance-report.js";
 import { apiHistory, type RequirementHistory } from "./history.js";
+import { setWorktreeCacheMs } from "./features.js";
 import { defaultConfigPath } from "./locations.js";
 import { scanOutcomes } from "./outcomes.js";
 import { readEvents, readRuns, runsFile } from "./records.js";
@@ -550,6 +551,8 @@ async function main(argv: string[]): Promise<number> {
     },
   };
 
+  // O-S1: the board answers the same list many times a minute; keep `git worktree list` briefly.
+  setWorktreeCacheMs(3_000);
   const { server } = createBoardServer({ handlers, platformName, readOnly: args.readOnly });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

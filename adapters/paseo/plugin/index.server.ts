@@ -1,7 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { configRpc, fileRpc, governanceRpc, historyRpc, listRpc, modelsRpc, preferences, reviewUrlRpc, runRpc, setAgentsRpc, statsRpc, statusRpc, versionRpc } from "./shared/contracts";
 import { createHandlers } from "./server/handlers";
-import { kitHomeOf, reqApi } from "./server/req";
+import { closeApiServers, kitHomeOf, reqApi } from "./server/req";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(preferences);
@@ -48,7 +48,7 @@ export default function contribute(server: PluginServerContext) {
     try {
       await load();
       if (readOnly) return;
-      await reqApi(kitHome)(["watchdog", "--by", "plugin"], { timeoutMs: 240_000 });
+      await reqApi(kitHome, { serve: false })(["watchdog", "--by", "plugin"], { timeoutMs: 240_000 });
     } catch {
       // laoshi missing or a check failing: the next one tries again.
     }
@@ -59,5 +59,6 @@ export default function contribute(server: PluginServerContext) {
     clearTimeout(first);
     clearInterval(timer);
     unsubscribe();
+    closeApiServers();
   };
 }
