@@ -43,7 +43,7 @@
     "tokens": "node scripts/tokens-build.mjs"
   },
   "dependencies": {
-    "@getpaseo/client": "^0.11.2",
+    "@getpaseo/client": "^0.18.2",
     "tsx": "^4.20.0"
   },
   "devDependencies": {
