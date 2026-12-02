@@ -1956,6 +1956,14 @@ async function loadStatsView(period) {
         el("div", "rk-todo", "需求方验收 " + d.oversight.acceptance.total + " 次，不通过 " + d.oversight.acceptance.failed + " 次；第一次就通过 " + d.oversight.acceptance.passedFirstTime + " 个"),
         el("div", "rk-todo", "合并进主干 " + d.oversight.merged.requirements + " 个需求" + (d.oversight.merged.medianHoursAfterCompletion == null ? "" : "，完成到合并中位数 " + d.oversight.merged.medianHoursAfterCompletion + " 小时") + "；合并后发现问题 " + d.oversight.issues.total + " 个"),
       );
+      // O-G1: the escaped-defect rate by type, profile and builder (groups with 2+ merges).
+      const esc = (d.escaped || []).filter((g) => g.merged >= 2);
+      if (esc.some((g) => g.withIssues > 0)) {
+        const DIM = { type: "类型", profile: "档位", builder: "builder" };
+        const VAL = { normal: "普通", defect: "缺陷", refactor: "重构", assessment: "评估", quick: "快速", standard: "标准" };
+        ov.append(el("div", "rk-meta", "合并后出问题的比例（按分组）："));
+        for (const g of esc) ov.append(el("div", "rk-todo", DIM[g.dimension] + " " + (g.dimension === "builder" ? g.value : (VAL[g.value] || g.value)) + "：" + g.withIssues + "/" + g.merged + "（" + Math.round(g.rate * 100) + "%）"));
+      }
       statsView.append(ov);
     }
 

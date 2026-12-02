@@ -46,6 +46,10 @@
 - 标准输入关闭，或 10 分钟（`LAOSHI_API_SERVE_IDLE_MS`）没有请求时退出
 - 没有这个命令的旧版本会像对待未知命令一样回答一行不带 `id` 的错误并退出，调用方据此退回每次一个进程的做法。Paseo 插件就是这样处理的（设置 `LAOSHI_API_SERVE=0` 可以关闭常驻模式）
 
+### MCP 服务：`laoshi mcp`（0.4.1 起）
+
+`laoshi mcp [--read-only]` 以 MCP（stdio，换行分隔的 JSON-RPC 2.0）提供上面的命令：`laoshi_list`、`laoshi_status`、`laoshi_file`、`laoshi_history`、`laoshi_stats`、`laoshi_run`（approve、stop、resume、verify、reply）。工具结果的文本就是对应 `req api` 命令的 `data`（JSON）。`--read-only` 时不提供 `laoshi_run`。支持的方法：`initialize`、`ping`、`tools/list`、`tools/call`。
+
 `<需求>` 的写法与 `req status` 相同：功能目录、目录名或名称中能唯一确定的一部分。需求在为它新建的工作区中开发时，`--repo` 写对话所在的目录或那个工作区都可以。
 
 `req api file` 能读取的文件：`spec.md`、`alignment.md`、`spec-review.md`、`changes.md`、`decisions.tsv`、`design.md`、`design-review.md`、`preview.md`、`contract.md`、`diagnosis.md`、`assessment.md`、`implementation.md`、`progress.md`、`code-review.md`、`handoff.md`、`service-start.md`、`verification.md`、`report.md`、`acceptance.md`、`lessons.tsv`。

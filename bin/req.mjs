@@ -64,6 +64,8 @@ const HELP = `laoshi ${version}（${kitRoot}）
                                手动记一笔：已合并，或合并后发现的问题
   laoshi index [--rebuild [目录…]] [--prune]
                                本机记录的需求（需求插件据此找到所有需求）；索引里缺的需求用 --rebuild 补登
+  laoshi lessons [--draft]     反复出现的评审问题；--draft 写出项目规则草稿（.requirement-pipeline/rules-draft.md），人审核后落地
+  laoshi mcp [--read-only]     以 MCP 服务（stdio）提供需求列表、详情、文档、统计和操作，任何支持 MCP 的 agent 平台都能用
   laoshi flow show [--type <类型>] [--profile <档位>]
                                预览这个项目的需求会走哪些步骤（含配置的流程扩展和停下等人的地方）
   laoshi api <命令> …          给程序用的 JSON 输出（见 contracts/cli-json.md）；api serve 供插件常驻调用
@@ -211,6 +213,12 @@ switch (command) {
     break;
   case "flow":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "flow.ts"), ...rest]) : 1;
+    break;
+  case "lessons":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "lessons-cmd.ts"), ...rest]) : 1;
+    break;
+  case "mcp":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "api.ts"), "mcp", ...rest]) : 1;
     break;
   case "api":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "api.ts"), ...rest]) : 1;

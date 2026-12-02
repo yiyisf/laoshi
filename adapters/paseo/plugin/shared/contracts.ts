@@ -115,6 +115,8 @@ export interface RequirementDetail extends Requirement {
 }
 
 export interface StatsSummary {
+  /** O-G1 (laoshi 0.4.1+): escaped-defect rate by type / profile / builder; absent from older laoshi. */
+  escaped?: Array<{ dimension: "type" | "profile" | "builder"; value: string; merged: number; withIssues: number; rate: number }>;
   period: { label: string };
   machines: string[];
   active: number;
