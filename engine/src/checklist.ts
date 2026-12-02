@@ -20,6 +20,61 @@ export interface ChecklistItem {
   pipeline: PipelineResult;
   /** The line of verification.md / report.md the pipeline result was read from. */
   evidence: string | null;
+  /** O-U4: screenshots and logs that line points to, inside the feature directory. */
+  attachments?: Attachment[];
+}
+
+export interface Attachment {
+  /** Relative to the feature directory, "/"-separated. */
+  path: string;
+  kind: "image" | "text";
+}
+
+const ATTACHMENT_RE = /[\w.\/\\-]+\.(png|jpe?g|gif|webp|log|txt)\b/gi;
+const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+/** The feature directory's file for `rel`, or null when it would leave the directory or is not there. */
+function insideFeature(featureAbs: string, rel: string): string | null {
+  const clean = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!clean || clean.startsWith("/") || /^[a-z]:/i.test(clean)) return null;
+  let root: string;
+  let full: string;
+  try {
+    root = fs.realpathSync(featureAbs);
+    full = fs.realpathSync(path.join(featureAbs, clean));
+  } catch {
+    return null;
+  }
+  if (!full.startsWith(root + path.sep) || !fs.statSync(full).isFile()) return null;
+  return full;
+}
+
+/** O-U4: the screenshots and logs a verification line points to that exist in the feature directory. */
+export function attachmentsOf(line: string | null, featureAbs: string): Attachment[] {
+  if (!line) return [];
+  const seen = new Set<string>();
+  const out: Attachment[] = [];
+  for (const m of line.matchAll(ATTACHMENT_RE)) {
+    let rel = m[0].replace(/\\/g, "/").replace(/^\.\//, "");
+    // Written relative to the repository ("docs/features/<name>/evidence/x.png"): keep the part inside.
+    const name = path.basename(featureAbs);
+    const at = rel.indexOf(`${name}/`);
+    if (at >= 0) rel = rel.slice(at + name.length + 1);
+    if (seen.has(rel) || !insideFeature(featureAbs, rel)) continue;
+    seen.add(rel);
+    out.push({ path: rel, kind: m[1].toLowerCase() in IMAGE_TYPES ? "image" : "text" });
+  }
+  return out.slice(0, 6);
+}
+
+/** O-U4: an evidence file for the acceptance page: images and text inside the feature directory, at most 5 MB. */
+export function readEvidenceFile(featureAbs: string, rel: string): { contentType: string; data: Buffer } | null {
+  const ext = /\.(\w+)$/.exec(rel)?.[1]?.toLowerCase() ?? "";
+  if (!(ext in IMAGE_TYPES) && !["log", "txt"].includes(ext)) return null;
+  const full = insideFeature(featureAbs, rel);
+  if (!full || fs.statSync(full).size > MAX_ATTACHMENT_BYTES) return null;
+  return { contentType: IMAGE_TYPES[ext] ?? "text/plain; charset=utf-8", data: fs.readFileSync(full) };
 }
 
 export interface Checklist {
@@ -107,15 +162,15 @@ const evidenceOf = (line: string) =>
   clean(line.trim().replace(/^\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim()).filter(Boolean).join("，")).slice(0, 300);
 
 /** What the pipeline wrote about one criterion, from verification.md (preferred) and report.md. */
-export function pipelineResult(id: string, ...documents: string[]): { result: PipelineResult; evidence: string | null } {
+export function pipelineResult(id: string, ...documents: string[]): { result: PipelineResult; evidence: string | null; line?: string } {
   const re = new RegExp(`\\b${id.replace(/\./g, "\\.")}\\b(?![.\\d])`);
   for (const doc of documents) {
     const lines = doc.split(/\r?\n/).filter((l) => re.test(l));
     // The last mention wins: a later round (复验) supersedes an earlier one.
     for (const line of lines.reverse()) {
-      if (/未验证|没有验证|无法验证|未验/.test(line)) return { result: "unverified", evidence: evidenceOf(line) };
-      if (/未通过|不通过|失败|未达成|没有达成|✗|❌/.test(line)) return { result: "fail", evidence: evidenceOf(line) };
-      if (/通过|达成|✓|✅|pass/i.test(line)) return { result: "pass", evidence: evidenceOf(line) };
+      if (/未验证|没有验证|无法验证|未验/.test(line)) return { result: "unverified", evidence: evidenceOf(line), line };
+      if (/未通过|不通过|失败|未达成|没有达成|✗|❌/.test(line)) return { result: "fail", evidence: evidenceOf(line), line };
+      if (/通过|达成|✓|✅|pass/i.test(line)) return { result: "pass", evidence: evidenceOf(line), line };
     }
   }
   return { result: "unknown", evidence: null };
@@ -137,8 +192,9 @@ export function buildChecklist(featureAbs: string): Checklist {
   const verification = read(path.join(featureAbs, "verification.md"));
   const handoff = read(path.join(featureAbs, "handoff.md"));
   const criteria = parseCriteria(spec).map((c) => {
-    const { result, evidence } = pipelineResult(c.id, verification, report);
-    return { ...c, pipeline: result, evidence };
+    const { result, evidence, line } = pipelineResult(c.id, verification, report);
+    const attachments = attachmentsOf(line ?? null, featureAbs);
+    return { ...c, pipeline: result, evidence, ...(attachments.length > 0 ? { attachments } : {}) };
   });
   // What the pipeline did not verify, or found wrong, first: that is where a person's eyes help most.
   criteria.sort((a, b) => ORDER[a.pipeline] - ORDER[b.pipeline]);

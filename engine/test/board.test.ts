@@ -420,3 +420,129 @@ test("createBoardServer /api/stats、/api/config 与 /api/review-url 返回正�
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("看板实时更新（O-U1）：/api/events 在需求变化时推送 change（带变化的需求），/api/overview 返回新的列表片段", async () => {
+  let items: RequirementView[] = SAMPLE.map((i) => ({ ...i }));
+  const { server } = createBoardServer({
+    liveIntervalMs: 30,
+    handlers: {
+      list: () => items,
+      detail: () => ({}),
+      file: () => ({}),
+      run: () => ({ ok: true, message: "" }),
+    },
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const base = `http://127.0.0.1:${addr.port}`;
+  const controller = new AbortController();
+  try {
+    const res = await fetch(`${base}/api/events`, { signal: controller.signal });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const readUntil = async (pattern: RegExp) => {
+      const deadline = Date.now() + 3000;
+      while (!pattern.test(text) && Date.now() < deadline) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value);
+      }
+      return pattern.test(text);
+    };
+    assert.ok(await readUntil(/event: ready/));
+    items = [{ ...items[0], stage: "开发中", status: "running", attention: null, running: true }];
+    assert.ok(await readUntil(/event: change\ndata: \{"keys":\["repo::demo"\]\}/), text);
+
+    const overview = (await (await fetch(`${base}/api/overview`)).json()) as { html: string; items: Array<{ key: string; stage: string }> };
+    assert.equal(overview.items[0].stage, "开发中");
+    assert.match(overview.html, /rk-kpi-grid/);
+    assert.doesNotMatch(overview.html, /<main|<script/);
+  } finally {
+    controller.abort();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("看板页面（O-U1）：操作后局部刷新而不是整页重新加载，并订阅实时更新", async () => {
+  const { renderBoardHtml } = await import("../../ui/web/board.js");
+  const html = renderBoardHtml(SAMPLE, { apiBase: "/api", csrfToken: "t" });
+  assert.match(html, /new EventSource\(CFG\.apiBase \+ "\/events"\)/);
+  assert.match(html, /setTimeout\(refreshAfterAction, 900\)/);
+  assert.equal((html.match(/window\.location\.reload\(\)/g) ?? []).length, 1, "只在没有接口时整页刷新");
+});
+
+test("现在在做什么（O-U2）：运行中的步骤、轮次、已进行的时间和上一步的结论；没在运行时为空", async () => {
+  const { nowTextOf } = await import("../src/api.js");
+  const now = Date.parse("2026-12-03T10:30:00Z");
+  const base = { status: "running", pid: process.pid, type: null, joint: null, waitingPermission: null } as const;
+  const rec = (key: string, stepId: string, round: number | null, outcome: string, startedAt: string, result: Record<string, unknown> | null = null) =>
+    ({ key, stepId, round, attempt: 1, agentId: "a", startedAt, endedAt: null, outcome, followUps: 0, result, error: null });
+  const state = {
+    ...base,
+    history: [rec("implement", "implement", null, "completed", "2026-12-03T10:00:00Z", { status: "done" }), rec("code_review-r2", "code_review", 2, "running", "2026-12-03T10:18:00Z")],
+  };
+  const text = nowTextOf(state as never, now) ?? "";
+  assert.match(text, /正在进行「代码评审（第 2 轮）」（已进行 12 分钟）/);
+  assert.match(text, /上一步「代码实现」：完成/);
+  assert.equal(nowTextOf({ ...state, status: "completed" } as never, now), null);
+  assert.equal(nowTextOf(null, now), null);
+});
+
+test("验收证据接口（O-U4）：只为列表中的需求提供文件", async () => {
+  const asked: string[] = [];
+  const { server } = createBoardServer({
+    handlers: {
+      list: () => SAMPLE,
+      detail: () => ({}),
+      file: () => ({}),
+      run: () => ({ ok: true, message: "" }),
+      evidence: (repo, feature, file) => {
+        asked.push(`${repo}|${feature}|${file}`);
+        return { contentType: "image/png", data: Buffer.from("png") };
+      },
+    },
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const base = `http://127.0.0.1:${addr.port}`;
+  try {
+    const ok = await fetch(`${base}/api/evidence?repo=/work/repo&feature=docs/features/20261121-demo&path=evidence/a.png`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get("content-type"), "image/png");
+    const other = await fetch(`${base}/api/evidence?repo=/etc&feature=x&path=passwd`);
+    assert.equal(other.status, 404);
+    assert.deepEqual(asked, ["/work/repo|docs/features/20261121-demo|evidence/a.png"]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("通知链接（O-U3）：配置了看板地址时，通知带上直接打开这个需求的链接", async () => {
+  const { requirementLink } = await import("../src/notifiers.js");
+  assert.equal(requirementLink(null, "k"), null);
+  assert.equal(requirementLink("http://127.0.0.1:7788/", "/work/repo::docs/features/x"), "http://127.0.0.1:7788/?open=%2Fwork%2Frepo%3A%3Adocs%2Ffeatures%2Fx");
+  assert.equal(requirementLink("http://127.0.0.1:9000/laoshi/?theme=dark", "k"), "http://127.0.0.1:9000/laoshi/?theme=dark&open=k");
+  const templatePath: string = "../../notifiers/im-template.mjs";
+  const template = (await import(templatePath)) as { default: (e: unknown, o: unknown) => Promise<unknown> };
+  const logs: string[] = [];
+  const orig = console.log;
+  console.log = (m: string) => void logs.push(m);
+  const saved = process.env.REQ_KIT_NOTIFY_TEST;
+  process.env.REQ_KIT_NOTIFY_TEST = "1";
+  try {
+    await template.default(
+      { schema: 1, type: "approval", at: "", kitVersion: "", feature: { dir: "docs/features/x", name: "x", title: "演示" }, repo: "/r", branch: null, profile: "standard", originAgentId: null, text: "请确认", details: { previewPath: "p" }, links: { requirement: "http://board/?open=k" } },
+      {},
+    );
+  } finally {
+    console.log = orig;
+    if (saved === undefined) delete process.env.REQ_KIT_NOTIFY_TEST;
+    else process.env.REQ_KIT_NOTIFY_TEST = saved;
+  }
+  assert.match(logs.join("\n"), /在看板中打开：http:\/\/board\/\?open=k/);
+});

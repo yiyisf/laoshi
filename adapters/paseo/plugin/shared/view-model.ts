@@ -39,6 +39,8 @@ export interface RequirementView {
   owner?: string | null;
   hasPrototype?: boolean;
   current: Array<{ key: string; title?: string }>;
+  /** O-U2: what is happening right now, in words (running pipelines only). */
+  nowText?: string | null;
   waiting?: RequirementWaiting | null;
   external?: Array<{ pending: number; id: string | null }>;
   jointCount?: number;
