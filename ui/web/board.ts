@@ -1149,6 +1149,27 @@ function renderStepsCard(container, detail, originAgentId) {
   container.append(card);
 }
 
+// O-F5: configured flow extensions of the run (ran, skipped, or waiting for a person).
+function renderExtensionsCard(container, detail) {
+  const list = Array.isArray(detail?.extensions) ? detail.extensions : [];
+  if (list.length === 0) return;
+  const card = el("div", "rk-card");
+  card.append(el("h3", "rk-card-heading", "流程扩展（" + list.length + "）"));
+  const LABEL = { passed: "通过", failed: "未通过", skipped: "跳过", approved: "已确认", waiting: "等待人工确认" };
+  const TONE = { passed: "muted", failed: "danger", skipped: "muted", approved: "muted", waiting: "needs" };
+  const box = el("div", "rk-step-list");
+  for (const x of list) {
+    const row = el("div", "rk-step-item");
+    const top = el("div", "rk-step-top");
+    top.append(el("span", "rk-step-title", x.title), el("span", "rk-badge rk-tone-" + (TONE[x.outcome] || "muted"), LABEL[x.outcome] || x.outcome));
+    const where = x.hook ? (x.position === "before" ? "在 " + x.hook + " 之前" : "在 " + x.hook + " 之后") : "";
+    row.append(top, el("div", "rk-step-meta", [where, x.detail].filter(Boolean).join(" · ")));
+    box.append(row);
+  }
+  card.append(box);
+  container.append(card);
+}
+
 function openDrawer(key) {
   const item = byKey.get(key);
   if (!item || !detailView) return;
@@ -1395,6 +1416,7 @@ function openDrawer(key) {
 
         stepsHost.innerHTML = "";
         renderStepsCard(stepsHost, detail, detail.run?.originAgentId || null);
+        renderExtensionsCard(stepsHost, detail);
       })
       .catch(() => {
         showToast("加载需求详情失败", "err");

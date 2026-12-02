@@ -64,6 +64,8 @@ const HELP = `laoshi ${version}（${kitRoot}）
                                手动记一笔：已合并，或合并后发现的问题
   laoshi index [--rebuild [目录…]] [--prune]
                                本机记录的需求（需求插件据此找到所有需求）；索引里缺的需求用 --rebuild 补登
+  laoshi flow show [--type <类型>] [--profile <档位>]
+                               预览这个项目的需求会走哪些步骤（含配置的流程扩展和停下等人的地方）
   laoshi api <命令> …          给程序用的 JSON 输出（见 contracts/cli-json.md）；api serve 供插件常驻调用
   laoshi prompts list|show|override|diff|rebase <文件>
                                本机的提示词覆盖（prompts.local）：整份覆盖、按小节替换（.replace.md）或追加（.append.md）
@@ -206,6 +208,9 @@ switch (command) {
     break;
   case "prompts":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "prompts-cmd.ts"), ...rest]) : 1;
+    break;
+  case "flow":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "flow.ts"), ...rest]) : 1;
     break;
   case "api":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "api.ts"), ...rest]) : 1;

@@ -412,6 +412,8 @@ export function apiStatus(repoArg: string, feature: string) {
         }
       : null,
     steps: state ? state.history.map((h) => stepJson(h, state)) : [],
+    // O-F5: configured flow extensions that ran, were skipped, or are waiting for a person.
+    extensions: extensionsOf(state),
     // 1.13: what to expect, from this machine's completed requirements of the same profile.
     estimate: estimateOf(state),
     // 1.14: the person's code review (plugin's code review page).
@@ -420,6 +422,35 @@ export function apiStatus(repoArg: string, feature: string) {
     external: Object.entries(state?.external ?? {}).map(([name, r]) => ({ name, id: r.id, url: r.url, status: r.status, syncedAt: r.syncedAt, pending: r.pending.length, lastError: r.pending.at(-1)?.error ?? null })),
     joint: (state?.joint ?? []).map((j) => ({ name: j.name, slug: j.slug, repo: j.repo, sourceRepo: j.sourceRepo, branch: j.branch, workspaceId: j.workspaceRef, gate: j.gate ?? null })),
   };
+}
+
+/** O-F5: the run's flow extensions, in the order they ran, plus a human check still waiting. */
+function extensionsOf(state: PipelineState | null) {
+  if (!state) return [];
+  const out = Object.entries(state.results)
+    .filter(([k, r]) => k.startsWith("ext:") && typeof (r as { hook?: unknown }).hook === "string")
+    .map(([k, raw]) => {
+      const r = raw as { title?: string; kind?: string; hook: string; position?: string; skipped?: boolean; reason?: string; ok?: boolean; status?: string; verdict?: string; rounds?: number; approved?: boolean; error?: string };
+      const outcome = r.skipped
+        ? "skipped"
+        : r.approved
+          ? "approved"
+          : r.verdict === "pass" || r.ok === true || r.status === "idle"
+            ? "passed"
+            : "failed";
+      return {
+        id: k.slice(4),
+        title: r.title ?? k.slice(4),
+        kind: r.kind ?? null,
+        position: r.position ?? "after",
+        hook: r.hook,
+        outcome,
+        detail: r.skipped ? (r.reason ?? null) : r.verdict && r.rounds ? `检查 ${r.rounds} 次` : (r.error ?? null),
+      };
+    });
+  const waiting = state.humanCheck?.status === "waiting" ? state.humanCheck : null;
+  if (waiting) out.push({ id: waiting.id, title: waiting.title, kind: "human", position: "", hook: "", outcome: "waiting", detail: [waiting.who, waiting.instructions].filter(Boolean).join("：") || null });
+  return out;
 }
 
 function humanReviewOf(repo: string, featureDir: string) {
