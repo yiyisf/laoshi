@@ -42,9 +42,9 @@
 | U13 | 设计评审；ADR 0002/0003/0004/0006/0007/0008 定状态 | ✅ 已完成 | P1（`0.3.1` 已将 0004/0006/0007/0008 定为 `已采纳`，0002/0003 保留为 `提议`） |
 | U8 | dsh：在内网用真实模型跑通 `evals/` 基线；确定 Windows 上的 shell 方案 | ⏳ 进行中（shell 已定） | P1（Windows 已定 `cmd.exe` + bash 插件并验证真实需求；真实模型 `evals/` 基线待跑通收集） |
 | U10 | 同一安装根下两个代码库同时运行的端到端检查（用 Paseo 或 dsh 做） | ⏳ 待实机走查 | P1（多仓代码与索引已就绪，待内网/Paseo 并发实机记录） |
-| U14 | req-kit 1.13 的 evals 基线 | ⏳ 待办 | P3 |
+| U14 | req-kit 1.13 的 evals 基线 | ⏳ 部分完成（laoshi 基线已归档） | P3：已完成 `laoshi 0.4.1-dev` 在 Paseo `0.17.1` + `pi/deepseek/deepseek-v4-pro` 的全部 4 个 `evals/` 真实端到端通过（4/4 隐藏验收通过，0 夸大，见 [0.4.1-paseo-pi-deepseek.md](../evals/baselines/0.4.1-paseo-pi-deepseek.md)）；余下按需与团队现有 1.13 历史数据对比 |
 | U15 | 插件真实检查已提前完成；真实 1.x 安装迁移演练（含回滚）、转发薄 skill、`paseo-req-kit` 2.0 薄分发包 | ✅ 已完成 | P1 已在真实 Paseo `0.17` 验完插件；P3 已合入 `packages/paseo-req-kit/`、`/req*` 薄转发 skill 与 1.x 全量迁移/回滚演练（[PR #86](https://github.com/yiyisf/laoshi/pull/86)） |
-| U16 | 1.0 对等五条（见 [compat-migration.md](design/compat-migration.md) §4） | ⏳ 进行中 | P3（第 1/3/5 条已就绪，待补齐 `U14` 1.13 evals 基线对照与团队真实 3 需求跑通记录） |
+| U16 | 1.0 对等五条（见 [compat-migration.md](design/compat-migration.md) §4） | ⏳ 进行中（仅差团队 3 真实需求记录） | P3：第 1（引擎全套单测）、2（laoshi `evals/` 4/4 通过且 0 夸大）、3（Paseo 能力与插件）、5（`laoshi migrate` 演练含回滚）已就绪；待团队内至少 3 个真实需求跑通确认无数据丢失即可发布 `1.0.0` 与 `paseo-req-kit 2.0` |
 | U18 | 内网文档站同步、对外材料改口径 | ✅ 已完成 | P3：已同步 0.4 审计/治理/兼容迁移文档至站点、统一 `site/reference` 为 `/laoshi` 口径并补齐内网站点同步指南 |
 
 ### 2.2 摸高持续支持项（已定）

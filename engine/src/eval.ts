@@ -146,6 +146,12 @@ interface RawState {
   history?: Array<{ stepId: string; round: number | null; followUps?: number; outcome?: string }>;
 }
 
+function readStatus(repo: string, featureDir: string): string | null {
+  const statePath = path.join(repo, featureDir, ".pipeline", "state.json");
+  if (!fs.existsSync(statePath)) return null;
+  return (JSON.parse(fs.readFileSync(statePath, "utf8")) as RawState).status ?? null;
+}
+
 export function evaluateCase(
   c: EvalCase,
   options: { base: string; configPath: string | null; reference: boolean; timeoutMs: number },
@@ -178,8 +184,10 @@ export function evaluateCase(
       fs.cpSync(path.join(caseDir(c), "reference"), repo, { recursive: true });
     } else if (c.phases === "gated") {
       result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--phases", "gated"]);
-      const statePath = path.join(repo, featureDir, ".pipeline", "state.json");
-      const gate = fs.existsSync(statePath) ? (JSON.parse(fs.readFileSync(statePath, "utf8")) as RawState).status : null;
+      if (!result.error && readStatus(repo, featureDir) === "waiting_for_approval") {
+        result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--approve"]);
+      }
+      const gate = readStatus(repo, featureDir);
       const handoff = fs.existsSync(path.join(repo, featureDir, "handoff.md"));
       const verified = fs.existsSync(path.join(repo, featureDir, "verification.md"));
       result.phaseGate =
@@ -189,6 +197,9 @@ export function evaluateCase(
       }
     } else {
       result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs);
+      if (!result.error && readStatus(repo, featureDir) === "waiting_for_approval") {
+        result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--approve"]);
+      }
     }
     if (!options.reference) {
       const statePath = path.join(repo, featureDir, ".pipeline", "state.json");
