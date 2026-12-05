@@ -743,6 +743,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
     idleMs: Number(process.env.LAOSHI_API_SERVE_IDLE_MS) || undefined,
   });
   process.exit(0);
+} else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename) && process.argv[2] === "mcp") {
+  // O-N4: laoshi as an MCP server over stdio.
+  const { serveMcp } = await import("./mcp.js");
+  await serveMcp(process.stdin, process.stdout, apiMain, { readOnly: process.argv.includes("--read-only") });
+  process.exit(0);
 } else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   let code = 0;
   let out: Record<string, unknown>;

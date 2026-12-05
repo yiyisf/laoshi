@@ -129,3 +129,61 @@ test("评审和验收记录的需求和运行记录对得上（同一个 key）"
   appendEvent({ kind: "review", requirement: ref, review: { verdict: "approved", reviewer: "王工", items: 0, head: null } });
   assert.equal(readEvents(runsFile())[0].requirement.key, ref.key);
 });
+
+test("合并后出问题的比例（O-G1）：按类型、档位、builder 分组；只算期间内合并的需求", async () => {
+  const { escapedGroups } = await import("../src/stats.js");
+  const after = (mergedAt: string | null, issues: number) => ({ humanReviews: 0, sentBack: 0, lastReview: null, acceptance: null, acceptanceFailed: 0, mergedAt, issues });
+  const q = (key: string, type: string | null, profile: string, builder: string, mergedAt: string | null, issues: number) =>
+    ({ key, project: "p", name: key, title: key, type, profile, builder, afterRun: after(mergedAt, issues) }) as never;
+  const period = parsePeriod({ month: "2026-11" });
+  const groups = escapedGroups(
+    [
+      q("a", null, "standard", "claude/x", "2026-11-03T00:00:00Z", 1),
+      q("b", null, "quick", "claude/x", "2026-11-04T00:00:00Z", 0),
+      q("c", "defect", "quick", "codex/y", "2026-11-05T00:00:00Z", 1),
+      q("d", null, "quick", "codex/y", null, 3),
+      q("e", null, "quick", "codex/y", "2026-10-01T00:00:00Z", 1),
+    ],
+    period,
+  );
+  const of = (dim: string, value: string) => groups.find((g) => g.dimension === dim && g.value === value);
+  assert.deepEqual([of("type", "normal")?.merged, of("type", "normal")?.withIssues], [2, 1]);
+  assert.equal(of("profile", "quick")?.rate, 0.5);
+  assert.deepEqual([of("builder", "codex/y")?.merged, of("builder", "codex/y")?.withIssues], [1, 1]);
+});
+
+test("项目规则草稿（O-G2）：反复出现的问题类别、建议放在哪一层、各次建议的规则", async () => {
+  const { rulesDraft } = await import("../src/lessons-cmd.js");
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "laoshi-lessons-")));
+  for (const [name, layer] of [["20261101-a", "lint"], ["20261102-b", "lint"]]) {
+    const dir = path.join(repo, "docs", "features", name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "spec.md"), `# ${name}\n`);
+    fs.writeFileSync(path.join(dir, "lessons.tsv"), `category\tfinding\tsource\trule\tlayer\nSQL 拼接\t拼接了 SQL\tCR-1\t禁止字符串拼接 SQL（${name}）\t${layer}\n`);
+  }
+  const { recurringLessons } = await import("../src/lessons.js");
+  const { listFeatures } = await import("../src/features.js");
+  const recurring = recurringLessons(listFeatures(repo));
+  const text = rulesDraft(repo, recurring, new Date("2026-12-03T00:00:00Z"));
+  assert.match(text, /## SQL 拼接（2 个需求）/);
+  assert.match(text, /建议放在：lint——加一条 lint 规则/);
+  assert.match(text, /禁止字符串拼接 SQL（20261101-a）/);
+  assert.match(text, /lessons-handled\.txt/);
+});
+
+test("团队配置的追溯（O-G3）：不在 git 中、有未提交的修改、已提交", async () => {
+  const { teamConfigHistory } = await import("../src/git.js");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "laoshi-team-")));
+  const file = path.join(dir, "team.json");
+  fs.writeFileSync(file, "{}");
+  assert.equal(teamConfigHistory(file).state, "untracked");
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=管理员", "-c", "user.email=a@b", ...a], { cwd: dir, stdio: "ignore" });
+  git("init", "-q");
+  git("add", "team.json");
+  git("commit", "-q", "-m", "policy");
+  const tracked = teamConfigHistory(file);
+  assert.equal(tracked.state, "tracked");
+  assert.match(tracked.last ?? "", /^管理员，\d{4}-\d{2}-\d{2}$/);
+  fs.writeFileSync(file, '{"policy":{}}');
+  assert.equal(teamConfigHistory(file).state, "modified");
+});

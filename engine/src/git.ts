@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import path from "node:path";
 
 export interface GitInfo {
   isRepo: boolean;
@@ -28,3 +29,20 @@ export function gitInfo(repo: string): GitInfo {
   if (originHead) protectedBranches.add(originHead.replace(/^origin\//, ""));
   return { isRepo: true, branch, detached: branch === null, protectedBranches: [...protectedBranches] };
 }
+
+/** O-G3: whether the team config is tracked in git, changed locally, and its last commit. */
+export function teamConfigHistory(file: string): { file: string; state: "tracked" | "modified" | "untracked"; last: string | null } {
+  const dir = path.dirname(file);
+  const run = (args: string[]) => {
+    try {
+      return execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return null;
+    }
+  };
+  const last = run(["log", "-1", "--format=%an，%ad", "--date=short", "--", path.basename(file)]);
+  if (!last) return { file, state: "untracked", last: null };
+  const dirty = run(["status", "--porcelain", "--", path.basename(file)]);
+  return { file, state: dirty ? "modified" : "tracked", last };
+}
+

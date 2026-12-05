@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 import { ConfigError, loadConfig, type PipelineConfig, PROJECT_CONFIG_FILE, projectConfigPath, resolveRelatedRepo } from "./config.js";
 import { validateExtensions } from "./extensions.js";
 import { evaluateConfigPolicy } from "./governance.js";
-import { gitInfo } from "./git.js";
+import { gitInfo, teamConfigHistory } from "./git.js";
 import { discoverSiblingRepos, MAX_JOINT } from "./joint.js";
 import { codebaseOf, userOf } from "./identity.js";
 import { defaultConfigPath, homeOf, KIT_ROOT, kitPackageName, kitVersion, localPromptsDir, PROMPTS_DIR } from "./locations.js";
@@ -109,6 +109,14 @@ function configuration(configPath: string, repo: string | null): PipelineConfig 
     const loaded = loadConfig(configPath, repo ?? undefined);
     report("ok", `配置：${loaded.sources.join(" → ")}`);
     for (const note of loaded.notes) report("warn", note);
+    // O-G3: the team config (with the organization's policy) is best kept in a git repository:
+    // who changed which rule, and when, is then in its history.
+    if (loaded.config.teamConfig) {
+      const team = teamConfigHistory(path.resolve(path.dirname(configPath), loaded.config.teamConfig));
+      if (team.state === "untracked") report("warn", `团队配置 ${team.file} 不在 git 仓库中（或没有提交），组织策略的修改无法追溯`, "把团队配置放进一个团队共用的 git 仓库，改动经过评审后合入");
+      else if (team.state === "modified") report("warn", `团队配置 ${team.file} 有没有提交的修改，和团队仓库中的版本不一致`, "提交并经过评审，或者撤销本地修改");
+      else report("ok", `团队配置：${team.file}（git 中最后一次修改：${team.last}）`);
+    }
     if (loaded.ignored.length > 0) {
       report("warn", `${loaded.ignored.join("、")} 只能在本机配置中设置，已被忽略`, "从团队或项目配置中删除这些字段");
     }

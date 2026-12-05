@@ -36,7 +36,7 @@ metadata:
 - `decisions.tsv`：假设、偏离方案、驳回意见、不修复的问题；`principle` 列（0.4.1 起）记着哪条工作原则促成了哪个选择
 - `report.md`、`acceptance.md`：结论、遗留问题、验收不通过的项及原因
 - `changes.md`、`alignment.md`：需求改过几次、为什么；哪些问题本可以在对齐时问清
-- `lessons.tsv`：完成报告挑出的、一条项目规则就能挡住的问题。再看其他需求的 `docs/features/*/lessons.tsv`（`req digest` 的"反复出现的问题"一节也会列出）：同一个类别在两个以上的需求里出现过，就是最值得变成规则的
+- `lessons.tsv`：完成报告挑出的、一条项目规则就能挡住的问题。再看其他需求的 `docs/features/*/lessons.tsv`（`req digest` 的"反复出现的问题"一节也会列出，`laoshi lessons` 直接列出）：同一个类别在两个以上的需求里出现过，就是最值得变成规则的。`laoshi lessons --draft` 会写出 `.requirement-pipeline/rules-draft.md`，按类别列出建议的规则和该放在哪一层，可以作为第 4 步的起点
 
 需要时可以问用户一两个问题，例如验收不通过的真实原因、上线后出了什么问题。
 
