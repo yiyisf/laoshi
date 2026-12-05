@@ -7,7 +7,8 @@ import { samePath } from "../../engine/src/paths.js";
 import type { AgentRuntime, ManagedService, ProviderQuota, RuntimeFactory, ServiceTarget, StepAgent, WaitOutcome } from "../../engine/src/runtime.js";
 import { daemonOf } from "./settings.js";
 
-// Checked against @getpaseo/client 0.11.2 (packages/client/src/index.ts) and the
+// Written against @getpaseo/client 0.11.2 and re-checked against 0.18.2 (typings; the internal
+// DaemonClient methods below moved to daemon-client-core.js and are re-exported) and the
 // daemon (packages/server/src/server/session.ts, agent/create-agent/intent.ts):
 // - agents.create({ config: { provider: "provider/model", modeId }, cwd, title, labels, prompt, parent })
 //   With `parent`, the daemon places the agent in the parent's workspace AND uses the
@@ -21,7 +22,7 @@ import { daemonOf } from "./settings.js";
 // - config.get() -> { config: { agentProfiles?: AgentProfile[], mcp, browserTools, ... } }
 // - providers.listUsage() -> { providers: [{ providerId, displayName, windows: [{ label, usedPct, resetsAt, tone }] }] }
 // - agent.timeline.refetch({ direction: "tail", limit }) -> { entries: [{ timestamp, item }] }
-// - Workspace scripts (paseo.json) are not on the public client in 0.11; they are reached
+// - Workspace scripts (paseo.json) are not on the public client (0.11–0.18); they are reached
 //   through the exported internal DaemonClient (listWorkspaceScripts, startWorkspaceScriptWithStatus,
 //   stopWorkspaceScript). See WorkspaceScripts below; every use degrades to "not available".
 
@@ -439,7 +440,7 @@ export async function connectWithin(client: { connect(): Promise<unknown>; close
   }
 }
 
-/** Workspace scripts through the internal DaemonClient that @getpaseo/client 0.11 exports. */
+/** Workspace scripts through the internal DaemonClient that @getpaseo/client exports (0.11–0.18). */
 async function connectScripts(config: PipelineConfig): Promise<WorkspaceScripts | null> {
   const internal = (await import("@getpaseo/client/internal/daemon-client").catch(() => null)) as
     | { DaemonClient?: new (options: Record<string, unknown>) => InternalDaemonClient }
