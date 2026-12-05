@@ -14,6 +14,7 @@ import { describeTime, parseStartTime } from "./schedule-time.js";
 import { moveToOwnWorktree, type OwnWorktree } from "./worktree.js";
 import { loadConfig, PHASE_MODE_LABELS, type PipelineConfig, PROFILE_LABELS } from "./config.js";
 import { cardFieldsText } from "./integrations.js";
+import { chatNext, chatNextText, checkInterview, checkSpec } from "./chat.js";
 import { defaultConfigPath, ENGINE_DIR } from "./locations.js";
 import { describeLiveActivity, describeStatus, stopPipeline } from "./control.js";
 import { trackRequirement } from "./records.js";
@@ -87,6 +88,30 @@ if (args.cardFields) {
     const text = cardFieldsText(loadConfig(configPath, fs.existsSync(args.repo) ? args.repo : undefined).config.integrations);
     console.log(text ?? "没有配置外部系统对接（integrations），不需要 card.json，跳过这一步。");
     process.exit(0);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+}
+
+// O-B1: the conversation's facts and gates, for the playbooks.
+if (args.chatNext || args.chatCheck) {
+  try {
+    const repo = fs.realpathSync(args.repo);
+    const featureDir = args.featureDir ? normalizeFeatureDir(repo, args.featureDir) : null;
+    if (args.chatNext) {
+      const facts = chatNext({ repo, featureDir, configPath, profile: args.profile });
+      console.log(args.json ? JSON.stringify(facts) : chatNextText(facts));
+      process.exit(0);
+    }
+    if (!featureDir) throw new Error("--chat-check 需要 --feature <功能目录>");
+    const dir = path.join(repo, featureDir);
+    const readIf = (f: string) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), "utf8") : null);
+    const problems =
+      args.chatCheck === "interview" ? checkInterview(readIf("alignment.md"), args.profile ?? "standard") : checkSpec(readIf("spec.md"), readIf("alignment.md"));
+    if (args.json) console.log(JSON.stringify({ stage: args.chatCheck, ok: problems.length === 0, problems }));
+    else console.log(problems.length === 0 ? `${args.chatCheck === "interview" ? "访谈" : "需求说明"}可以结束：没有发现问题` : [`${args.chatCheck === "interview" ? "访谈" : "需求说明"}还不能结束：`, ...problems.map((p) => `- ${p}`)].join("\n"));
+    process.exit(problems.length === 0 ? 0 : 1);
   } catch (error) {
     console.error((error as Error).message);
     process.exit(2);

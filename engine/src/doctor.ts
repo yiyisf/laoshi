@@ -18,6 +18,7 @@ import { codebaseOf, userOf } from "./identity.js";
 import { defaultConfigPath, homeOf, KIT_ROOT, kitPackageName, kitVersion, localPromptsDir, PROMPTS_DIR } from "./locations.js";
 import { overrideFindings } from "./prompt-overrides.js";
 import { PROJECT_DIR } from "./prompts.js";
+import { pendingVerifySuggestions } from "./verify-suggestions.js";
 import { readProjectServices, SERVICES_FILE } from "./builtin/project-services.js";
 import { CAPABILITIES, type CapabilityName, type DoctorTools, type PlatformAdapter, SOURCE_LABELS, sourceOf } from "./platform.js";
 import { adapterForFile, describeProfile, originFromEnv, userFromEnv, wordsFor } from "./runtime-loader.js";
@@ -284,6 +285,16 @@ function verifyInstructions(repo: string, isRepo: boolean): void {
     report("warn", `验证方法可能过时：构建文件在 ${day(buildTime)} 改过，验证方法最后更新于 ${day(verifyTime)}`, "运行 /laoshi-setup 更新，或确认内容仍然准确");
   } else {
     report("ok", `验证方法：${rel}`);
+  }
+  // O-B8: what the pipeline found out about verifying this project since verify.md last changed.
+  const pending = pendingVerifySuggestions(repo);
+  if (pending.length > 0) {
+    const names = [...new Set(pending.map((p) => p.feature))];
+    report(
+      "warn",
+      `有 ${names.length} 个需求在验证时发现验证方法需要补充或修改（${names.slice(0, 5).join("、")}${names.length > 5 ? " 等" : ""}），这些建议还没有写进 ${rel}`,
+      `运行 /laoshi-setup（它会读这些建议）或 /laoshi-retro，确认后更新 ${rel}`,
+    );
   }
 }
 

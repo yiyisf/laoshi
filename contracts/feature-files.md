@@ -7,7 +7,7 @@
 决策记录，由流水线各步骤追加。制表符分隔，UTF-8，第一行为表头：
 
 ```text
-time	step	ref	decision	alternatives	reason	kind	needs_human
+time	step	ref	decision	alternatives	reason	kind	needs_human	principle
 ```
 
 | 列 | 内容 |
@@ -18,6 +18,7 @@ time	step	ref	decision	alternatives	reason	kind	needs_human
 | `decision` / `alternatives` / `reason` | 各一句话，不含换行和制表符 |
 | `kind` | `假设` / `取舍` / `偏离方案` / `驳回意见` / `不修复` |
 | `needs_human` | `yes` / `no`。`yes` 的行会被完成报告列入"需要你确认的决定" |
+| `principle` | 0.4.1 起。促成这个选择的工作原则名称（见 `principles/INDEX.md`），不是因为某条原则的写 `-`。较早的文件没有这一列 |
 
 ## changes.md
 
