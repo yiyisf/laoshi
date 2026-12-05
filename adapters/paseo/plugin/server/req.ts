@@ -1,6 +1,6 @@
 // Runs `laoshi api …` with the laoshi this machine has installed, and parses its one line of JSON
 // (contracts/cli-json.md). The plugin never reads or writes laoshi's files itself.
-import { execFile } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,9 +65,136 @@ export interface ReqRunner {
   (args: string[], options?: { timeoutMs?: number }): Promise<unknown>;
 }
 
+type Envelope = { id?: unknown; schema?: number; data?: unknown; error?: { code: string; message: string } };
+
+function envOf(home: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, LAOSHI_HOME: home };
+  // Not a chat: the run keeps reporting to the chat that started it.
+  delete env.PASEO_AGENT_ID;
+  delete env.PASEO_AGENT_CWD;
+  return env;
+}
+
+/**
+ * O-S1: one `laoshi api serve` process per installed laoshi, kept while the daemon runs, so the
+ * list the plugin asks for every few seconds does not start node and compile the engine each
+ * time. Commands it does not serve (those that change things), a laoshi too old to have it, or a
+ * process that dies, all fall back to one `laoshi api <args>` process per call, as before.
+ */
+class ApiServer {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private buffer = "";
+  private nextId = 1;
+  private readonly pending = new Map<number, (reply: Envelope | null) => void>();
+  unsupported = false;
+
+  constructor(
+    private readonly req: string,
+    private readonly home: string,
+  ) {}
+
+  private start(): ChildProcessWithoutNullStreams {
+    const child = spawn(nodeBinary(), [this.req, "api", "serve"], { env: envOf(this.home), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      this.buffer += chunk;
+      let at: number;
+      while ((at = this.buffer.indexOf("\n")) >= 0) {
+        const line = this.buffer.slice(0, at).trim();
+        this.buffer = this.buffer.slice(at + 1);
+        let reply: Envelope;
+        try {
+          reply = JSON.parse(line) as Envelope;
+        } catch {
+          continue;
+        }
+        const waiting = typeof reply.id === "number" ? this.pending.get(reply.id) : undefined;
+        if (waiting) {
+          this.pending.delete(reply.id as number);
+          waiting(reply);
+        } else if (reply.id === undefined && reply.error) {
+          // A laoshi without `api serve` answers once, without an id, and exits.
+          this.unsupported = true;
+        }
+      }
+    });
+    child.stderr.resume();
+    // Never what keeps the daemon (or a test) running: a pending call holds its own timer.
+    child.unref();
+    for (const stream of [child.stdin, child.stdout, child.stderr] as Array<{ unref?: () => void }>) stream.unref?.();
+    const gone = () => {
+      if (this.child === child) this.child = null;
+      this.buffer = "";
+      for (const [id, waiting] of this.pending) {
+        this.pending.delete(id);
+        waiting(null);
+      }
+    };
+    child.on("exit", gone);
+    child.on("error", gone);
+    child.stdin.on("error", () => undefined);
+    return child;
+  }
+
+  /** The reply, or null when the caller should run the command the usual way. */
+  call(args: string[], timeoutMs: number): Promise<Envelope | null> {
+    if (this.unsupported) return Promise.resolve(null);
+    const child = this.child ?? (this.child = this.start());
+    const id = this.nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve(null);
+      }, timeoutMs);
+      this.pending.set(id, (reply) => {
+        clearTimeout(timer);
+        resolve(reply && reply.error?.code === "not_served" ? null : reply);
+      });
+      child.stdin.write(`${JSON.stringify({ id, args })}\n`);
+    });
+  }
+
+  close(): void {
+    this.child?.kill();
+    this.child = null;
+  }
+}
+
+const servers = new Map<string, ApiServer>();
+
+/** Stops the `laoshi api serve` processes (plugin unload). */
+export function closeApiServers(): void {
+  for (const server of servers.values()) server.close();
+  servers.clear();
+}
+
+function serverFor(req: string, home: string): ApiServer {
+  const key = `${req}\u0000${home}`;
+  let server = servers.get(key);
+  if (!server) {
+    // An upgrade changes the installed root: the old version's process is no longer used.
+    for (const [k, old] of servers) {
+      if (k.endsWith(`\u0000${home}`)) {
+        old.close();
+        servers.delete(k);
+      }
+    }
+    server = new ApiServer(req, home);
+    servers.set(key, server);
+  }
+  return server;
+}
+
+function settle(parsed: Envelope | null, resolve: (v: unknown) => void, reject: (e: unknown) => void, why: () => string, command: string): void {
+  if (parsed?.error) return reject(new ReqError(parsed.error.code, parsed.error.message));
+  if (parsed && "data" in parsed) return resolve(parsed.data);
+  reject(new ReqError("failed", `laoshi api ${command} 失败：${why()}`));
+}
+
 /** Runs `laoshi api <args>` and returns its data, or throws ReqError with laoshi's message. */
-export function reqApi(kitHome: () => string): ReqRunner {
-  return (args, options = {}) =>
+export function reqApi(kitHome: () => string, options: { serve?: boolean } = {}): ReqRunner {
+  const useServe = options.serve ?? process.env.LAOSHI_API_SERVE !== "0";
+  return (args, callOptions = {}) =>
     new Promise((resolve, reject) => {
       let req: string;
       const home = kitHome();
@@ -77,28 +204,30 @@ export function reqApi(kitHome: () => string): ReqRunner {
         reject(error);
         return;
       }
-      const env: NodeJS.ProcessEnv = { ...process.env, LAOSHI_HOME: home };
-      // Not a chat: the run keeps reporting to the chat that started it.
-      delete env.PASEO_AGENT_ID;
-      delete env.PASEO_AGENT_CWD;
-      execFile(
-        nodeBinary(),
-        [req, "api", ...args],
-        { env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
-        (error, stdout, stderr) => {
-          const line = stdout.trim().split("\n").pop() ?? "";
-          let parsed: { schema?: number; data?: unknown; error?: { code: string; message: string } } | null = null;
-          try {
-            parsed = JSON.parse(line);
-          } catch {
-            parsed = null;
-          }
-          if (parsed?.error) return reject(new ReqError(parsed.error.code, parsed.error.message));
-          if (parsed && "data" in parsed) return resolve(parsed.data);
-          const why = (stderr || error?.message || "没有输出").trim().split("\n").slice(-3).join(" ");
-          reject(new ReqError("failed", `laoshi api ${args[0] ?? ""} 失败：${why}`));
-        },
-      );
+      const timeoutMs = callOptions.timeoutMs ?? 60_000;
+      const once = () =>
+        execFile(
+          nodeBinary(),
+          [req, "api", ...args],
+          { env: envOf(home), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+          (error, stdout, stderr) => {
+            const line = stdout.trim().split("\n").pop() ?? "";
+            let parsed: Envelope | null = null;
+            try {
+              parsed = JSON.parse(line) as Envelope;
+            } catch {
+              parsed = null;
+            }
+            settle(parsed, resolve, reject, () => (stderr || error?.message || "没有输出").trim().split("\n").slice(-3).join(" "), args[0] ?? "");
+          },
+        );
+      if (!useServe) {
+        once();
+        return;
+      }
+      void serverFor(req, home)
+        .call(args, timeoutMs)
+        .then((reply) => (reply ? settle(reply, resolve, reject, () => "没有输出", args[0] ?? "") : once()));
     });
 }
 

@@ -36,6 +36,16 @@
 | `req api watchdog [--by plugin\|factory] [--dry-run]` | 1.13 起。`{ checked, resumed, failed, skipped }`：把本机"运行中但后台进程已不在"的需求直接继续（`req resume`）。每个进程只继续一次，每个需求 24 小时内最多 3 次；`--by plugin` 同时记下插件在检查（流水线据此不再预约对话的定时检查） |
 | `req api review-url <需求> [--repo <目录>] [--read-only] [--page check]` | 1.13 起；`--page check`（1.14）给出同一服务上的验收清单页地址（需要 `spec.md`），`--page code`（1.14）给出代码审查页地址（需要已经写过代码）。`{ url, readOnly }`：这个需求的原型审查页地址（需要时在后台启动审查页的服务）。`--read-only` 的地址只能看，不能提交意见或确认方案。需求不在本机的需求索引中或还没有 `prototype/` 时报 `not_found` |
 
+### 常驻模式：`req api serve`（0.4.1 起）
+
+给平台插件这类需要频繁调用的程序用：启动一个进程，通过标准输入输出逐行交换 JSON，避免每次调用都重新启动 node、编译引擎（每次约 0.5 秒，Windows 上更慢）。
+
+- 请求（每行一个）：`{ "id": <任意值>, "args": ["list", "--all"], "cwd": "<可选的目录>" }`
+- 回答（每行一个，顺序不保证，用 `id` 对应）：`{ "id", "schema", "kitVersion", "data" }` 或 `{ "id", "schema", "kitVersion", "error": { "code", "message" } }`，内容与对应的 `req api <命令>` 相同
+- 只处理读取类命令：`version`、`list`、`status`、`history`、`file`、`stats`、`governance`、`config`、`index`（不带 `--rebuild` / `--prune`）。其他命令回答错误码 `not_served`，调用方改为照常运行 `req api <命令>`，所以改动类命令总在新进程中、用最新的配置执行
+- 标准输入关闭，或 10 分钟（`LAOSHI_API_SERVE_IDLE_MS`）没有请求时退出
+- 没有这个命令的旧版本会像对待未知命令一样回答一行不带 `id` 的错误并退出，调用方据此退回每次一个进程的做法。Paseo 插件就是这样处理的（设置 `LAOSHI_API_SERVE=0` 可以关闭常驻模式）
+
 `<需求>` 的写法与 `req status` 相同：功能目录、目录名或名称中能唯一确定的一部分。需求在为它新建的工作区中开发时，`--repo` 写对话所在的目录或那个工作区都可以。
 
 `req api file` 能读取的文件：`spec.md`、`alignment.md`、`spec-review.md`、`changes.md`、`decisions.tsv`、`design.md`、`design-review.md`、`preview.md`、`contract.md`、`diagnosis.md`、`assessment.md`、`implementation.md`、`progress.md`、`code-review.md`、`handoff.md`、`service-start.md`、`verification.md`、`report.md`、`acceptance.md`、`lessons.tsv`。
