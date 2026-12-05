@@ -420,7 +420,7 @@ console.log(
   [
     checked.entersVerify
       ? `已${inChat ? "" : "在后台"}开始测试验证阶段（${PROFILE_LABELS[profile]}档），进程 ${child.pid}。提测说明：${checked.featureDir}/handoff.md`
-      : `已${inChat ? "" : "在后台"}启动（${args.approve && checked.mode.kind === "resume-reuse" ? "已确认方案，开始写代码" : modeText[checked.mode.kind]}，${PROFILE_LABELS[profile]}档${phaseMode === "continuous" ? "" : `，执行方式：${PHASE_MODE_LABELS[phaseMode]}`}），进程 ${child.pid}。`,
+      : `已${inChat ? "" : "在后台"}启动（${args.approve && checked.mode.kind === "resume-reuse" ? (checked.mode.previous.humanCheck?.status === "waiting" ? `人工确认「${checked.mode.previous.humanCheck.title}」已通过，继续` : "已确认方案，开始写代码") : modeText[checked.mode.kind]}，${PROFILE_LABELS[profile]}档${phaseMode === "continuous" ? "" : `，执行方式：${PHASE_MODE_LABELS[phaseMode]}`}），进程 ${child.pid}。`,
     !checked.entersVerify && phaseMode === "gated"
       ? `研发完成（写好提测说明）后会停下来通知这个对话，等待测试验证${args.verifyAt ? `；已安排在 ${describeTime(new Date(args.verifyAt))} 之后自动开始测试验证` : ""}。`
       : !checked.entersVerify && phaseMode === "develop-only"

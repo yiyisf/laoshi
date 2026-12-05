@@ -84,6 +84,7 @@
 | `files` | 功能目录中存在的、可以用 `req api file` 读取的文件 |
 | `run` | `{ attempt, startedAt, updatedAt, pid, phaseMode, stopReason, outcome, queuedSince, verifyAt, approval, originAgentId }`；没运行过为 null |
 | `steps` | 每个步骤一项：`{ key, stepId, title, phase, attempt, round, agentId, startedAt, endedAt, minutes, outcome, result, error, usage }`；`title` 是给人看的名称（如"代码评审（第 2 轮）"），`result` 是结论的文字（如"需要修改"） |
+| `extensions` | 0.4.1 起。配置的流程扩展（见"项目定制与运行规则"中的流程扩展）：`[{ id, title, kind, position, hook, outcome, detail }]`，按运行顺序；`outcome` 为 `passed`、`failed`、`skipped`（`detail` 是原因）、`approved`、`waiting`（人工确认节点正在等待，`detail` 是谁确认、确认什么） |
 | `gate` | 质量门：状态文件中的 `gate` |
 | `estimate` | 1.13 起。`{ basis, profile, typicalAgentMinutes, typicalTokens, usedAgentMinutes, usedTokens, leftMinutes, over }`：按本机已完成的同档位需求（至少 3 个）的中位数估算；数据不够或已完成时为 null |
 | `joint` | 联合需求的其他仓库：`[{ name, slug, repo, sourceRepo, branch, workspaceId, gate }]` |

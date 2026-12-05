@@ -142,8 +142,8 @@ function configuration(configPath: string, repo: string | null): PipelineConfig 
     }
     const extensions = loaded.config.extensions;
     if (extensions.length > 0) {
-      const summary = extensions.map((e) => `${e.id}(${e.kind}@${e.after})`).join("、");
-      report("ok", `受控流程扩展：${extensions.length} 项（${summary}）`);
+      const summary = extensions.map((e) => `${e.id}(${e.kind}@${e.before ? `before ${e.before}` : e.after}${e.kind !== "human" && e.review ? "，检查" : e.kind === "human" ? "，人工确认" : ""}${e.when ? "，有条件" : ""})`).join("、");
+      report("ok", `受控流程扩展：${extensions.length} 项（${summary}）；预览实际流程：laoshi flow show`);
       if (repo) {
         const check = validateExtensions(extensions, repo);
         for (const err of check.errors) report("warn", `流程扩展检查：${err}`, `检查 ${path.basename(projectConfigPath(repo))} 或本机配置中的 extensions`);
