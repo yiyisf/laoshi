@@ -44,7 +44,7 @@ import { dispatchNotifiers, type NotifierEventType, peopleOf, requirementLink } 
 import { requirementKey } from "./records.js";
 import { describeExternal, type IntegrationEvent, renderArgs, resolveCommand, type Runner, syncIntegration } from "./integrations.js";
 import { cardSlug, planAppendix, publishCard, readSource } from "./card.js";
-import { forProfile, principlesSection, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
+import { forProfile, PROJECT_KNOWLEDGE_FILES, principlesSection, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
 import type { AgentRuntime, ManagedService, ServiceTarget, StepAgent, WaitOutcome } from "./runtime.js";
 import { type CheckOutcome, type GateRun, type JointRepo, type PhaseName, type PipelineState, type Recovery, type SecretScanRun, type RunPhases, type StepRecord, type StopKind, writeState } from "./state.js";
 import { type PanelStep, STEPS, type StepDef, type StepId, stepKey, validateResult, VERIFY_PHASE_STEPS } from "./steps.js";
@@ -2057,7 +2057,7 @@ function scopeLines(ctx: PipelineContext): string[] {
   if (planned.length === 0) return [];
   const changed = changedOutsideFeature(ctx);
   if (changed === null) return [];
-  const extra = changed.filter((f) => !planned.some((p) => matchesPath(f, p)));
+  const extra = changed.filter((f) => !planned.some((p) => matchesPath(f, p)) && !PROJECT_KNOWLEDGE_FILES.includes(f));
   if (extra.length === 0) return [`范围检查（流水线比对）：改动的 ${changed.length} 个文件都在方案列出的范围内`];
   const shown = extra.slice(0, 30).join("、");
   return [`范围检查（流水线比对）：共改动 ${changed.length} 个文件，其中 ${extra.length} 个不在方案列出的范围内：${shown}${extra.length > 30 ? " 等" : ""}`];

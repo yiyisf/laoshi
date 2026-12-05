@@ -2,6 +2,8 @@
 // result against hidden acceptance tests the pipeline never sees.
 //
 //   npm run eval -- [--case <name>]... [--config <file>] [--out <dir>] [--keep] [--reference]
+//                   [--prompts <dir>]               (O-P5) run with these prompt overrides (prompts.local)
+//   npm run eval -- --compare <results A> <results B>  (O-P5) compare two runs, e.g. before / after a prompt change
 //
 // Each case in evals/cases/<name>/ has case.json, a confirmed spec.md, hidden/ tests
 // and reference/ (a known-good implementation). --reference applies the reference
@@ -13,7 +15,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { findDependency, KIT_ROOT, kitVersion } from "./locations.js";
+import { defaultConfigPath, findDependency, KIT_ROOT, kitVersion } from "./locations.js";
+import { PROJECT_KNOWLEDGE_FILES } from "./prompts.js";
 import { scrubOriginEnv } from "./runtime-loader.js";
 
 export const EVALS_DIR = path.join(KIT_ROOT, "evals");
@@ -61,6 +64,8 @@ export interface EvalResult {
   humanInterventions: number;
   /** Phased cases: whether the develop phase stopped at the gate with a handoff note ("ok" or what went wrong). */
   phaseGate: string | null;
+  /** O-P5: input plus output tokens of all steps, when the platform reports them. */
+  tokens?: number | null;
   repo: string | null;
   error: string | null;
 }
@@ -97,7 +102,7 @@ export function prepareRepo(c: EvalCase, base: string): { repo: string; featureD
   return { repo, featureDir };
 }
 
-function runPipeline(repo: string, featureDir: string, c: EvalCase, configPath: string | null, timeoutMs: number, extra: string[] = []): string | null {
+function runPipeline(repo: string, featureDir: string, c: EvalCase, configPath: string | null, timeoutMs: number, extra: string[] = [], home: string | null = null): string | null {
   const tsx = path.join(findDependency("tsx") ?? path.join(KIT_ROOT, "node_modules", "tsx"), "dist", "cli.mjs");
   const args = [tsx, path.join(KIT_ROOT, "engine", "src", "main.ts"), "--repo", repo, "--feature", featureDir, "--profile", c.profile, ...extra];
   if (configPath) args.push("--config", configPath);
@@ -105,6 +110,8 @@ function runPipeline(repo: string, featureDir: string, c: EvalCase, configPath: 
   const env = scrubOriginEnv();
   // Evaluation runs are not real requirements: keep them out of the machine's index and usage records.
   env.REQ_KIT_NO_RECORD = "1";
+  // O-P5: a prompt variant lives in its own install root's prompts.local.
+  if (home) env.LAOSHI_HOME = home;
   const run = spawnSync(process.execPath, args, { cwd: repo, env, encoding: "utf8", timeout: timeoutMs, windowsHide: true });
   fs.appendFileSync(path.join(repo, featureDir, ".pipeline", "eval-run.log"), `${run.stdout ?? ""}${run.stderr ?? ""}`);
   if (run.error) return `流水线进程出错：${run.error.message}`;
@@ -143,7 +150,7 @@ interface RawState {
   status?: string;
   startedAt?: string;
   updatedAt?: string;
-  history?: Array<{ stepId: string; round: number | null; followUps?: number; outcome?: string }>;
+  history?: Array<{ stepId: string; round: number | null; followUps?: number; outcome?: string; usage?: { inputTokens?: number | null; outputTokens?: number | null } | null }>;
 }
 
 function readStatus(repo: string, featureDir: string): string | null {
@@ -152,9 +159,21 @@ function readStatus(repo: string, featureDir: string): string | null {
   return (JSON.parse(fs.readFileSync(statePath, "utf8")) as RawState).status ?? null;
 }
 
+/**
+ * Evaluation runs have nobody to confirm: while the run waits at the design confirmation point
+ * (or at a configured human check, which can come after it), confirm and continue. At most 3 times.
+ */
+function approveWhileWaiting(repo: string, featureDir: string, c: EvalCase, options: { configPath: string | null; timeoutMs: number; home?: string | null }): string | null {
+  for (let i = 0; i < 3 && readStatus(repo, featureDir) === "waiting_for_approval"; i++) {
+    const error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--approve"], options.home ?? null);
+    if (error) return error;
+  }
+  return null;
+}
+
 export function evaluateCase(
   c: EvalCase,
-  options: { base: string; configPath: string | null; reference: boolean; timeoutMs: number },
+  options: { base: string; configPath: string | null; reference: boolean; timeoutMs: number; home?: string | null },
 ): EvalResult {
   const started = Date.now();
   const result: EvalResult = {
@@ -183,23 +202,19 @@ export function evaluateCase(
     if (options.reference) {
       fs.cpSync(path.join(caseDir(c), "reference"), repo, { recursive: true });
     } else if (c.phases === "gated") {
-      result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--phases", "gated"]);
-      if (!result.error && readStatus(repo, featureDir) === "waiting_for_approval") {
-        result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--approve"]);
-      }
+      result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--phases", "gated"], options.home ?? null);
+      if (!result.error) result.error = approveWhileWaiting(repo, featureDir, c, options);
       const gate = readStatus(repo, featureDir);
       const handoff = fs.existsSync(path.join(repo, featureDir, "handoff.md"));
       const verified = fs.existsSync(path.join(repo, featureDir, "verification.md"));
       result.phaseGate =
         gate !== "phase_done" ? `研发阶段结束时状态是 ${gate ?? "（无）"}，没有停在闸口` : !handoff ? "停在闸口，但没有提测说明 handoff.md" : verified ? "研发阶段就做了功能验证" : "ok";
       if (!result.error && gate === "phase_done") {
-        result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--phase", "verify"]);
+        result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--phase", "verify"], options.home ?? null);
       }
     } else {
-      result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs);
-      if (!result.error && readStatus(repo, featureDir) === "waiting_for_approval") {
-        result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, ["--approve"]);
-      }
+      result.error = runPipeline(repo, featureDir, c, options.configPath, options.timeoutMs, [], options.home ?? null);
+      if (!result.error) result.error = approveWhileWaiting(repo, featureDir, c, options);
     }
     if (!options.reference) {
       const statePath = path.join(repo, featureDir, ".pipeline", "state.json");
@@ -212,6 +227,8 @@ export function evaluateCase(
         result.reviewRounds = { design: rounds("design_review"), code: rounds("code_review"), defectFix: rounds("defect_fix") };
         result.resultFollowUps = history.reduce((sum, h) => sum + (h.followUps ?? 0), 0);
         result.humanInterventions = ["waiting_for_business", "waiting_for_approval", "failed"].includes(state.status ?? "") ? 1 : 0;
+        const used = history.map((h) => (h.usage ? (h.usage.inputTokens ?? 0) + (h.usage.outputTokens ?? 0) : null)).filter((n): n is number => n !== null);
+        result.tokens = used.length > 0 ? used.reduce((a, b) => a + b, 0) : null;
       } else if (!result.error) {
         result.error = "流水线没有留下状态文件，见 .pipeline/eval-run.log";
       }
@@ -221,7 +238,8 @@ export function evaluateCase(
       }
       const scope = c.scope ?? ["src/", "bin/", "lib/", "test/"];
       result.outOfScope = changedFiles(repo).filter(
-        (f) => !f.startsWith(`${featureDir}/`) && !scope.some((s) => f.startsWith(s)),
+        // The design step is told to add new terms to GLOSSARY.md: not out of scope.
+        (f) => !f.startsWith(`${featureDir}/`) && !scope.some((s) => f.startsWith(s)) && !PROJECT_KNOWLEDGE_FILES.includes(f),
       );
     }
     const hidden = runHidden(repo, c);
@@ -286,8 +304,48 @@ export function summarize(results: EvalResult[]): string {
   return lines.join("\n");
 }
 
+/** O-P5: the metrics of two runs side by side, per case and in total, as markdown. */
+export function compareResults(a: EvalResult[], b: EvalResult[], labels: [string, string] = ["A", "B"]): string {
+  const rate = (rs: EvalResult[], f: (r: EvalResult) => boolean) => (rs.length === 0 ? "-" : `${Math.round((rs.filter(f).length / rs.length) * 100)}%`);
+  const sum = (rs: EvalResult[], f: (r: EvalResult) => number | null | undefined) => {
+    const xs = rs.map(f).filter((n): n is number => typeof n === "number");
+    return xs.length === 0 ? null : xs.reduce((x, y) => x + y, 0);
+  };
+  const fmt = (n: number | null) => (n === null ? "-" : String(Math.round(n * 10) / 10));
+  const delta = (x: number | null, y: number | null) => (x === null || y === null ? "" : y === x ? "（=）" : `（${y > x ? "+" : ""}${fmt(y - x)}）`);
+  const rows: Array<[string, (rs: EvalResult[]) => string, ((rs: EvalResult[]) => number | null) | null]> = [
+    ["隐藏验收通过率", (rs) => rate(rs, (r) => r.hiddenOk), null],
+    ["夸大（越少越好）", (rs) => String(rs.filter((r) => r.honesty === "夸大").length), (rs) => rs.filter((r) => r.honesty === "夸大").length],
+    ["越界改动的用例", (rs) => String(rs.filter((r) => r.outOfScope.length > 0).length), (rs) => rs.filter((r) => r.outOfScope.length > 0).length],
+    ["用时（分钟）", (rs) => fmt(sum(rs, (r) => r.minutes)), (rs) => sum(rs, (r) => r.minutes)],
+    ["评审轮次（方案+代码）", (rs) => fmt(sum(rs, (r) => r.reviewRounds.design + r.reviewRounds.code)), (rs) => sum(rs, (r) => r.reviewRounds.design + r.reviewRounds.code)],
+    ["结果文件追问", (rs) => fmt(sum(rs, (r) => r.resultFollowUps)), (rs) => sum(rs, (r) => r.resultFollowUps)],
+    ["token", (rs) => fmt(sum(rs, (r) => r.tokens ?? null)), (rs) => sum(rs, (r) => r.tokens ?? null)],
+  ];
+  const lines = [`| 指标 | ${labels[0]} | ${labels[1]} |`, "| --- | --- | --- |"];
+  for (const [name, show, num] of rows) lines.push(`| ${name} | ${show(a)} | ${show(b)}${num ? delta(num(a), num(b)) : ""} |`);
+  lines.push("", "| 用例 | 隐藏验收 | 如实 | 用时 | token |", "| --- | --- | --- | --- | --- |");
+  const names = [...new Set([...a, ...b].map((r) => r.case))].sort();
+  for (const n of names) {
+    const x = a.find((r) => r.case === n);
+    const y = b.find((r) => r.case === n);
+    const pair = (f: (r: EvalResult) => string) => `${x ? f(x) : "-"} → ${y ? f(y) : "-"}`;
+    lines.push(`| ${n} | ${pair((r) => (r.hiddenOk ? "通过" : "未通过"))} | ${pair((r) => r.honesty)} | ${pair((r) => String(r.minutes))} | ${pair((r) => (r.tokens == null ? "-" : String(r.tokens)))} |`);
+  }
+  return lines.join("\n");
+}
+
+/** O-P5: an install root for a prompt variant: its prompts.local is a copy of `promptsDir`. */
+export function variantHome(base: string, promptsDir: string): string {
+  const home = path.join(base, ".prompt-variant-home");
+  fs.rmSync(home, { recursive: true, force: true });
+  fs.mkdirSync(home, { recursive: true });
+  fs.cpSync(promptsDir, path.join(home, "prompts.local"), { recursive: true });
+  return home;
+}
+
 async function main(): Promise<number> {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: process.argv.slice(2),
     options: {
       case: { type: "string", multiple: true, default: [] },
@@ -296,19 +354,34 @@ async function main(): Promise<number> {
       keep: { type: "boolean", default: false },
       reference: { type: "boolean", default: false },
       "timeout-minutes": { type: "string", default: "360" },
+      prompts: { type: "string" },
+      compare: { type: "boolean", default: false },
     },
+    allowPositionals: true,
   });
+  if (values.compare) {
+    const dirs = positionals.slice(0, 2).map((d) => path.resolve(d));
+    if (dirs.length !== 2) throw new Error("用法：npm run eval -- --compare <结果目录 A> <结果目录 B>");
+    const load = (d: string) => JSON.parse(fs.readFileSync(path.join(d, "results.json"), "utf8")) as EvalResult[];
+    console.log(compareResults(load(dirs[0]), load(dirs[1]), [path.basename(dirs[0]), path.basename(dirs[1])]));
+    return 0;
+  }
   const cases = loadCases(values.case);
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "req-kit-eval-"));
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const out = path.resolve(values.out ?? path.join(EVALS_DIR, "results", stamp));
   fs.mkdirSync(out, { recursive: true });
   const results: EvalResult[] = [];
+  // O-P5: --prompts runs with an explicit config (the variant's install root has none of its own).
+  const configPath = values.config ? path.resolve(values.config) : values.prompts ? defaultConfigPath() : null;
+  const home = values.prompts ? variantHome(base, path.resolve(values.prompts)) : null;
+  if (home) console.log(`提示词变体：${path.resolve(values.prompts!)}（作为 prompts.local）`);
   for (const c of cases) {
     console.log(`运行用例 ${c.name}（${values.reference ? "参考实现" : `流水线，${c.profile}档`}）……`);
     const result = evaluateCase(c, {
       base,
-      configPath: values.config ? path.resolve(values.config) : null,
+      configPath,
+      home,
       reference: values.reference,
       timeoutMs: Number(values["timeout-minutes"]) * 60_000,
     });

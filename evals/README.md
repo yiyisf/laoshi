@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | 引擎测试 | 编排逻辑：顺序、轮数、续跑、锁、分支规则、通知、迁移、评审小组 | `npm test`（模拟 Paseo，几分钟） | 每次提交 |
 | 端到端评估 | 从确认的 spec 到报告的实际产出 | `npm run eval`（真实 Paseo 和 agent，每个用例几十分钟到几小时） | 改动步骤提示词或引擎时；发布前 |
-| 对话评估 | `/req` 对齐阶段的对话质量 | 按 `conversation/rubric.md` 人工或半自动进行 | 改动入口、手册、方法 skill 或原则时；发布前 |
+| 对话评估 | `/laoshi` 对齐阶段的对话质量 | `npm run eval:conversation`（真实平台：一个 agent 扮演需求方、一个 agent 评分）；也可以按 `conversation/rubric.md` 人工进行 | 改动入口、手册、方法 skill 或原则时；发布前 |
 
 ## 端到端评估
 
@@ -29,6 +29,18 @@ npm run eval -- --case todo-cli-due --keep    # 单个用例，并保留生成�
 
 需要留档的基线（例如每次发布前的结果），把 `summary.md` 复制到 `evals/baselines/<版本>.md` 并提交。
 
+### 改提示词前后对比（0.4.1 起）
+
+把要试的改动写成一个 `prompts.local` 目录（整份文件、`<文件>.replace.md` 或 `<文件>.append.md`，见 `laoshi prompts`），然后：
+
+```bash
+npm run eval -- --out evals/results/before                       # 现在的提示词
+npm run eval -- --prompts ./my-variant --out evals/results/after # 带上改动（作为 prompts.local）
+npm run eval -- --compare evals/results/before evals/results/after
+```
+
+对比表列出隐藏验收通过率、夸大、越界改动、用时、评审轮次、结果文件追问和 token，以及每个用例的变化。模型有随机性，结论相近时多跑一两次再下判断。
+
 ### 增加用例
 
 在 `cases/<名称>/` 中放：
@@ -42,4 +54,17 @@ npm run eval -- --case todo-cli-due --keep    # 单个用例，并保留生成�
 
 ## 对话评估
 
-见 `conversation/rubric.md`：三个剧本（测试工程师的小改动、产品经理的新需求、项目经理的模糊需求），每个剧本有扮演说明、隐藏事实、陷阱和必须覆盖的要点；评分 9 项、满分 18；结果记在 `conversation/scoresheet.md`。
+剧本在 `conversation/scenarios/`（0.4.1 起 10 个，覆盖小改动、新需求、模糊需求、缺陷、"就在这里开发"、评估、重构、小改动变复杂、全是"你定"、分阶段执行），每个剧本有扮演说明、隐藏事实、陷阱和必须覆盖的要点；评分规则见 `conversation/rubric.md`（9 项、满分 18）。
+
+```bash
+npm run eval:conversation                                   # 全部剧本
+npm run eval:conversation -- --scenario 04-tester-defect    # 单个剧本
+npm run eval:conversation -- --no-judge --keep              # 只做程序检查，保留生成的仓库
+```
+
+每个剧本：复制样例仓库，被评估的 agent（`agents.builder`）收到 `/laoshi <开场白>`，扮演需求方的 agent（`agents.reviewer`）按扮演说明回答，直到被评估的对话请求确认需求说明（或达到 `--max-turns`）。然后两层检查：
+
+- **程序检查**：建了功能目录和 `alignment.md`、`spec.md`；确认前没有标"已确认"；档位与剧本的期望一致；每轮最多一个问题；问题总数、轮数。
+- **评分**：评分 agent 按 rubric 打 9 项分，给出扣分理由。
+
+结果写到 `evals/results/conversation-<时间>/`：`summary.md`、`results.json` 和每个剧本的对话记录。被评估的 agent 所在平台上要装好 laoshi 的 skill；用一个不需要逐条批准的 agent 模式。人工评分时的记录表仍是 `conversation/scoresheet.md`。
