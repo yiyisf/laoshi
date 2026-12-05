@@ -254,3 +254,27 @@ test("试用：用 Paseo 的服务脚本在需求自己的工作区里启动，�
   assert.match(plain.message, /没有用 Paseo 管理的服务脚本[\s\S]*帮我把它跑起来/);
   assert.deepEqual(howToTry(f.dir).slice(0, 3), ["怎么跑起来：", "", "npm run dev，打开 http://localhost:3000"]);
 });
+
+test("验收证据（O-U4）：验证结论里提到的截图和日志列为附件；只认功能目录里存在的文件；读取时不能越出功能目录", async () => {
+  const { attachmentsOf, readEvidenceFile } = await import("../engine/src/checklist.js");
+  const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "laoshi-evidence-")));
+  const feature = path.join(work, "docs", "features", "20261203-shots");
+  fs.mkdirSync(path.join(feature, "evidence"), { recursive: true });
+  fs.writeFileSync(path.join(feature, "evidence", "ac-1.1.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(feature, "evidence", "run.log"), "ok\n");
+  fs.writeFileSync(path.join(work, "secret.txt"), "no");
+  const line = "| AC-1.1 | 通过 | 截图 `evidence/ac-1.1.png`，日志 docs/features/20261203-shots/evidence/run.log，另见 ../../../secret.txt 和 evidence/missing.png |";
+  assert.deepEqual(attachmentsOf(line, feature), [
+    { path: "evidence/ac-1.1.png", kind: "image" },
+    { path: "evidence/run.log", kind: "text" },
+  ]);
+  assert.equal(readEvidenceFile(feature, "evidence/ac-1.1.png")?.contentType, "image/png");
+  assert.equal(readEvidenceFile(feature, "../../../secret.txt"), null);
+  assert.equal(readEvidenceFile(feature, "/etc/hosts"), null);
+  assert.equal(readEvidenceFile(feature, "spec.md"), null);
+
+  fs.writeFileSync(path.join(feature, "spec.md"), "# 截图\n\n## 5. 功能需求与验收标准\n\n### FR-1 x\n- **AC-1.1** 显示\n");
+  fs.writeFileSync(path.join(feature, "verification.md"), `## 验收对照\n\n${line}\n`);
+  const item = buildChecklist(feature).items.find((i) => i.id === "AC-1.1");
+  assert.equal(item?.attachments?.length, 2);
+});

@@ -205,6 +205,7 @@ const CATALOG: Array<{ id: string; title: string; description: string; keys: Rec
     keys: {
       notifyMilestones: { label: "进展通知", description: "方案定了、开始验证等关键点在对话里说一句。", display: onOff },
       notifiers: { label: "外部通知", description: "额外调用的通知模块（例如内部 IM）。", display: (v) => (Array.isArray(v) && v.length > 0 ? (v as Array<{ module: string; events?: string[] }>).map((n) => `${path.basename(n.module)}（${n.events ? n.events.join("、") : "全部事件"}）`).join("；") : "无") },
+      boardUrl: { label: "看板地址", description: "通知里附上的链接，点开直接到这个需求（确认方案、回答问题、验收）。", display: (v) => (typeof v === "string" && v ? v : "不附链接") },
       people: { label: "按人通知的账号", description: "需求方姓名对应的 IM 账号，通知模块按人发送时用。", display: (v) => { const n = Object.keys(v as object).length; return n > 0 ? `${n} 人` : "无"; } },
     },
   },

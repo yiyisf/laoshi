@@ -40,7 +40,8 @@ import {
 } from "./messages.js";
 import { KIT_ROOT, kitVersion } from "./locations.js";
 import { type AgentUsage, describeTotals, totals } from "./usage.js";
-import { dispatchNotifiers, type NotifierEventType, peopleOf } from "./notifiers.js";
+import { dispatchNotifiers, type NotifierEventType, peopleOf, requirementLink } from "./notifiers.js";
+import { requirementKey } from "./records.js";
 import { describeExternal, type IntegrationEvent, renderArgs, resolveCommand, type Runner, syncIntegration } from "./integrations.js";
 import { cardSlug, planAppendix, publishCard, readSource } from "./card.js";
 import { forProfile, principlesSection, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
@@ -513,6 +514,7 @@ async function notifyExternal(ctx: PipelineContext, type: NotifierEventType, tex
       originAgentId: ctx.state.originSessionId,
       text,
       details,
+      links: { requirement: requirementLink(ctx.config.boardUrl ?? null, requirementKey(ctx.state.worktree?.sourceRepo ?? ctx.repo, ctx.featureDir)) },
       people: (() => {
         const source = readSource(ctx.repo, ctx.featureDir);
         return peopleOf(type, source?.author ?? null, source ? { system: source.system, id: source.id, url: source.url } : null, ctx.config.people);

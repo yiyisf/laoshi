@@ -31,6 +31,8 @@ export interface Requirement {
   phase: string | null;
   attention: Attention;
   current: Array<{ key: string; title: string; agentId: string }>;
+  /** O-U2 (laoshi 0.4.1+): what is happening right now, in words; absent from older laoshi. */
+  nowText?: string | null;
   updatedAt: string;
   usage: Usage | null;
   present: boolean;

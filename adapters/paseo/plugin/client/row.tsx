@@ -32,7 +32,11 @@ export function RequirementRow({
         <Text style={s.mono} numberOfLines={1}>
           {item.project} · {item.name}
         </Text>
-        {item.current.length > 0 ? (
+        {item.nowText ? (
+          <Text style={s.muted} numberOfLines={2}>
+            {item.nowText}
+          </Text>
+        ) : item.current.length > 0 ? (
           <Text style={s.muted} numberOfLines={1}>
             正在：{item.current.map((x) => x.title).join("、")}
           </Text>

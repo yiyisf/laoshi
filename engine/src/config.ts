@@ -245,6 +245,12 @@ export interface PipelineConfig {
   /** External notifiers (e.g. an internal IM). Machine or team config only. */
   notifiers: NotifierConfig[];
   /**
+   * O-U3: where people open the requirement board (`laoshi board`, or the board hosted by a
+   * platform plugin), e.g. "http://127.0.0.1:7788/". Notifications then carry a link that opens
+   * the requirement there, where its pending decision can be made. Machine or team config.
+   */
+  boardUrl: string | null;
+  /**
    * 1.12: how to reach people by name, for notifiers that send to a person: the requester's
    * name as the card shows it → their accounts, e.g. { "张广祥": { "um": "ZHANGGX001" } }.
    * Machine or team config only.
@@ -425,6 +431,7 @@ export const DEFAULT_CONFIG: PipelineConfig = {
   requiredVersion: null,
   reviewPanel: { enabled: false, steps: ["design_review", "code_review"], profiles: ["standard"], members: [] },
   notifiers: [],
+  boardUrl: null,
   people: {},
   integrations: [],
   integrationDefaults: {},
@@ -771,6 +778,9 @@ function validate(config: PipelineConfig): void {
   if (!Number.isInteger(config.retry.attempts) || config.retry.attempts < 0) throw new ConfigError("retry.attempts 必须是不小于 0 的整数");
   if (!Array.isArray(config.retry.backoffSeconds) || config.retry.backoffSeconds.length === 0 || !config.retry.backoffSeconds.every((n) => typeof n === "number" && n >= 0)) {
     throw new ConfigError("retry.backoffSeconds 必须是非空的秒数数组，例如 [60, 300]");
+  }
+  if (config.boardUrl !== null && (typeof config.boardUrl !== "string" || !/^https?:\/\/\S+$/.test(config.boardUrl))) {
+    throw new ConfigError('boardUrl 必须是以 http:// 或 https:// 开头的看板地址，例如 "http://127.0.0.1:7788/"，或者不写');
   }
   if (!Array.isArray(config.notifiers)) throw new ConfigError("notifiers 必须是数组");
   config.notifiers.forEach((n, i) => {
