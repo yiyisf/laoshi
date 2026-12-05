@@ -16,6 +16,13 @@ import { type PlatformWords, renderWords } from "./words.js";
 
 export const PROJECT_DIR = ".requirement-pipeline";
 
+/**
+ * Project files the step prompts tell agents to update as part of any requirement (the design step
+ * adds new business terms to GLOSSARY.md; older projects call it CONTEXT.md). They are never out of
+ * a requirement's scope: the scope check and the evaluation do not count them.
+ */
+export const PROJECT_KNOWLEDGE_FILES: readonly string[] = ["GLOSSARY.md", "CONTEXT.md"];
+
 export interface PromptLocations {
   promptsDir: string;
   localPromptsDir: string;

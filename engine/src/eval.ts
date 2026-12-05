@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { defaultConfigPath, findDependency, KIT_ROOT, kitVersion } from "./locations.js";
+import { PROJECT_KNOWLEDGE_FILES } from "./prompts.js";
 import { scrubOriginEnv } from "./runtime-loader.js";
 
 export const EVALS_DIR = path.join(KIT_ROOT, "evals");
@@ -237,7 +238,8 @@ export function evaluateCase(
       }
       const scope = c.scope ?? ["src/", "bin/", "lib/", "test/"];
       result.outOfScope = changedFiles(repo).filter(
-        (f) => !f.startsWith(`${featureDir}/`) && !scope.some((s) => f.startsWith(s)),
+        // The design step is told to add new terms to GLOSSARY.md: not out of scope.
+        (f) => !f.startsWith(`${featureDir}/`) && !scope.some((s) => f.startsWith(s)) && !PROJECT_KNOWLEDGE_FILES.includes(f),
       );
     }
     const hidden = runHidden(repo, c);
