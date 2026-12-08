@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig, type PipelineConfig } from "./config.js";
-import { EVALS_DIR } from "./eval.js";
+import { EVALS_DIR, resultsBase } from "./eval.js";
 import { defaultConfigPath, kitVersion } from "./locations.js";
 import type { AgentRuntime, StepAgent } from "./runtime.js";
 import { loadRuntimeFactory, resolveProfiles } from "./runtime-loader.js";
@@ -314,7 +314,7 @@ async function main(): Promise<number> {
   const runtime = await (await loadRuntimeFactory())({ config, log: () => undefined });
   config = await resolveProfiles(config, runtime);
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "laoshi-conv-eval-"));
-  const out = path.resolve(values.out ?? path.join(EVALS_DIR, "results", `conversation-${new Date().toISOString().replace(/[:.]/g, "-")}`));
+  const out = path.resolve(values.out ?? path.join(resultsBase(), `conversation-${new Date().toISOString().replace(/[:.]/g, "-")}`));
   fs.mkdirSync(out, { recursive: true });
   const results: ConversationResult[] = [];
   for (const s of scenarios) {

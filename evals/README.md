@@ -8,6 +8,19 @@
 | 端到端评估 | 从确认的 spec 到报告的实际产出 | `npm run eval`（真实 Paseo 和 agent，每个用例几十分钟到几小时） | 改动步骤提示词或引擎时；发布前 |
 | 对话评估 | `/laoshi` 对齐阶段的对话质量 | `npm run eval:conversation`（真实平台：一个 agent 扮演需求方、一个 agent 评分）；也可以按 `conversation/rubric.md` 人工进行 | 改动入口、手册、方法 skill 或原则时；发布前 |
 
+## 在装好的 laoshi 上运行（0.4.1 起）
+
+评估用例随安装包提供，没有源码的机器（例如通过公司 npm 镜像或离线包安装的内网机器）也能跑基线：
+
+```bash
+laoshi eval --reference                         # 先自检：用例和隐藏测试本身没问题（秒级）
+laoshi eval                                     # 端到端基线，使用 ~/.laoshi/config.json
+laoshi eval-conversation                        # 对话基线
+laoshi eval --compare <结果 A> <结果 B>           # 对比两次结果
+```
+
+装好的版本把结果写到**当前目录**的 `laoshi-eval-results/`（升级会替换安装目录，结果不放在那里）；源码目录中仍写到 `evals/results/`。下文的 `npm run eval …` 与 `laoshi eval …` 等价，`npm run eval:conversation` 对应 `laoshi eval-conversation`。
+
 ## 端到端评估
 
 ```bash
