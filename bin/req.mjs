@@ -68,6 +68,10 @@ const HELP = `laoshi ${version}（${kitRoot}）
   laoshi mcp [--read-only]     以 MCP 服务（stdio）提供需求列表、详情、文档、统计和操作，任何支持 MCP 的 agent 平台都能用
   laoshi flow show [--type <类型>] [--profile <档位>]
                                预览这个项目的需求会走哪些步骤（含配置的流程扩展和停下等人的地方）
+  laoshi eval [--case <用例>] [--compare <A> <B>] [--prompts <目录>]
+                               端到端评估（真实平台和 agent），结果写到 ./laoshi-eval-results/（见 evals/README.md）
+  laoshi eval-conversation [--scenario <剧本>]
+                               对话评估：一个 agent 扮演需求方，程序检查加评分 agent 打分
   laoshi api <命令> …          给程序用的 JSON 输出（见 contracts/cli-json.md）；api serve 供插件常驻调用
   laoshi prompts list|show|override|diff|rebase <文件>
                                本机的提示词覆盖（prompts.local）：整份覆盖、按小节替换（.replace.md）或追加（.append.md）
@@ -219,6 +223,12 @@ switch (command) {
     break;
   case "mcp":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "api.ts"), "mcp", ...rest]) : 1;
+    break;
+  case "eval":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "eval.ts"), ...rest]) : 1;
+    break;
+  case "eval-conversation":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "conversation-eval.ts"), ...rest]) : 1;
     break;
   case "api":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "api.ts"), ...rest]) : 1;

@@ -21,6 +21,15 @@ import { scrubOriginEnv } from "./runtime-loader.js";
 
 export const EVALS_DIR = path.join(KIT_ROOT, "evals");
 
+/**
+ * Where results go by default: evals/results in a source checkout; in an installed laoshi
+ * (`laoshi eval`, no .git), ./laoshi-eval-results in the current directory, so an upgrade, which
+ * replaces the installed files, does not take the results with it.
+ */
+export function resultsBase(): string {
+  return fs.existsSync(path.join(KIT_ROOT, ".git")) ? path.join(EVALS_DIR, "results") : path.join(process.cwd(), "laoshi-eval-results");
+}
+
 export interface EvalCase {
   name: string;
   title: string;
@@ -369,7 +378,7 @@ async function main(): Promise<number> {
   const cases = loadCases(values.case);
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "req-kit-eval-"));
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const out = path.resolve(values.out ?? path.join(EVALS_DIR, "results", stamp));
+  const out = path.resolve(values.out ?? path.join(resultsBase(), stamp));
   fs.mkdirSync(out, { recursive: true });
   const results: EvalResult[] = [];
   // O-P5: --prompts runs with an explicit config (the variant's install root has none of its own).
