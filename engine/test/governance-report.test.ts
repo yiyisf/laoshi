@@ -355,6 +355,8 @@ test("laoshi api governance 输出 schema 1 合规数据并校验非法参数", 
 });
 
 test("digestText 与 digest --with-governance 附带合规与安全摘要", () => {
+  // "最近 7 天" is counted back from now: the events must be recent, not a fixed date.
+  const recent = new Date(Date.now() - 60 * 60_000).toISOString();
   const work = makeTmp("laoshi-digest-gov-");
   try {
     const repo = path.join(work, "demo-repo");
@@ -388,13 +390,14 @@ test("digestText 与 digest --with-governance 附带合规与安全摘要", () =
           category: "security",
           code: "danger_command",
           severity: "high",
+          at: recent,
         }),
       )}\n`,
       "utf8",
     );
 
     const gov = summarizeGovernance({
-      runs: [makeRun({ project: "demo-repo", key: "r1", name: "20261201-d" })],
+      runs: [makeRun({ project: "demo-repo", key: "r1", name: "20261201-d", startedAt: recent, endedAt: recent })],
       auditEvents: [
         makeAudit({
           id: "aud_digest_1",
@@ -402,6 +405,7 @@ test("digestText 与 digest --with-governance 附带合规与安全摘要", () =
           category: "security",
           code: "danger_command",
           severity: "high",
+          at: recent,
         }),
       ],
       period: parsePeriod({ since: "7d" }),
