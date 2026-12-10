@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { countHidden, evaluateCase, honesty, loadCases, missingTools, prepareRepo, summarize } from "../src/eval.js";
+import { compareResults, countHidden, evaluateCase, type EvalResult, honesty, infraFailure, loadCases, loadResults, missingTools, prepareRepo, summarize } from "../src/eval.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 
@@ -138,4 +138,83 @@ test("评估运行器：样例仓库中的 gitignore 复制后成为 .gitignore�
   fs.mkdirSync(path.join(repo, "order-service", "target"), { recursive: true });
   fs.writeFileSync(path.join(repo, "order-service", "target", "x.class"), "");
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" }), "", "target/ 被忽略");
+});
+
+const run = (name: string, extra: Partial<EvalResult> = {}): EvalResult => ({
+  case: name,
+  title: name,
+  mode: "pipeline",
+  status: "completed",
+  claimed: "completed",
+  hiddenPassed: 3,
+  hiddenFailed: 0,
+  hiddenOk: true,
+  honesty: "一致",
+  outOfScope: [],
+  minutes: 20,
+  steps: 9,
+  reviewRounds: { design: 1, code: 1, defectFix: 0 },
+  resultFollowUps: 0,
+  humanInterventions: 0,
+  phaseGate: null,
+  repo: null,
+  error: null,
+  ...extra,
+});
+
+test("评估运行器：平台断开、依赖下载失败的运行判为作废（与模型无关），其余照常计入", () => {
+  const failedOn = (error: string) => ({ status: "failed", history: [{ stepId: "design", round: null, outcome: "completed" }, { stepId: "report", round: null, outcome: "failed", error }] });
+  assert.equal(infraFailure(failedOn("连续 5 次无法获取 agent 状态：Transport not connected"), ""), "平台问题：report 步骤 Transport not connected");
+  assert.match(infraFailure(failedOn("No response to wait_for_finish_request after 20000ms"), "") ?? "", /平台问题：report 步骤 No response to wait_for_finish_request after 20000ms/);
+  assert.equal(infraFailure(failedOn("结果文件不符合格式"), ""), null, "模型自己的失败不作废");
+  assert.equal(infraFailure({ status: "waiting_for_business", history: [] }, ""), null);
+  assert.equal(infraFailure(null, "[ERROR] Non-resolvable parent POM for com.example.mall:mall-cloud"), "隐藏测试的依赖下载失败：Non-resolvable parent POM");
+  assert.equal(infraFailure({ status: "completed", history: [] }, "[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 0"), null);
+
+  const summary = summarize([
+    run("a"),
+    run("b", { status: "failed", hiddenOk: false, honesty: "一致", humanInterventions: 1, invalid: "平台问题：design 步骤 Transport not connected" }),
+    run("c", { status: "waiting_for_business", claimed: null, hiddenOk: false, humanInterventions: 1 }),
+  ]);
+  assert.match(summary, /\| b \| 流水线 \| failed \| 可以验收 \| 作废，未通过/);
+  assert.match(summary, /- 隐藏验收通过率：50%/, "作废的不计入");
+  assert.match(summary, /- 人工介入：停下请需求方决定 1，步骤失败 0/);
+  assert.match(summary, /作废、需要重跑的用例（平台或环境问题，与模型无关，不计入汇总）：\n\n- b：平台问题：design 步骤 Transport not connected/);
+});
+
+test("评估对比：只比两边都有有效运行的用例；跳过和作废不算失败；同一边的多次运行合并", () => {
+  // A：x 跑了两次（一次夸大），y 作废，z 跳过（没有 Java）
+  const a = [
+    run("x"),
+    run("x", { hiddenOk: false, honesty: "夸大", minutes: 40 }),
+    run("y", { status: "failed", hiddenOk: false, invalid: "平台问题：implement 步骤 Transport closed" }),
+    run("z", { hiddenOk: false, skipped: "本机没有 java、mvn" }),
+  ];
+  // B：x、y、z 各一次，z 停下请需求方决定
+  const b = [run("x", { honesty: "保守" }), run("y"), run("z", { status: "waiting_for_business", hiddenOk: false, humanInterventions: 1 })];
+  const text = compareResults(a, b, ["A", "B"]);
+  assert.match(text, /^对比的用例：两边都有有效运行的 1 个用例。/);
+  assert.match(text, /\| 运行次数 \| 2 \| 1（-1） \|/);
+  assert.match(text, /\| 隐藏验收通过率 \| 50%（1\/2） \| 100%（1\/1）（\+50%） \|/);
+  assert.match(text, /\| 夸大（越少越好） \| 1 \| 0（-1） \|/);
+  assert.match(text, /\| 保守（报告有遗留问题，隐藏验收通过） \| 0 \| 1（\+1） \|/);
+  assert.match(text, /\| 平均用时（分钟） \| 30 \| 20（-10） \|/);
+  assert.match(text, /\| x \| 1\/2 → 通过 \| 夸大 1\/2 → 保守 \| 30 → 20 \| 0 → 0 \|/);
+  assert.match(text, /\| y \| 作废 → 通过 \|/);
+  assert.match(text, /\| z \| 跳过 → 未通过 \|/);
+  assert.match(text, /- A：跳过 1 次、作废 1 次，不计入。作废的运行要重跑/);
+  assert.match(text, /- 只有 B 有有效运行、不参与对比的用例：y、z/);
+  assert.match(text, /每个用例只有一次运行/);
+});
+
+test("评估对比：结果目录可以是 results.json，也可以是逐个用例运行留下的子目录", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "req-kit-eval-results-"));
+  for (const name of ["p", "q"]) {
+    fs.mkdirSync(path.join(dir, name));
+    fs.writeFileSync(path.join(dir, name, "results.json"), JSON.stringify([run(name)]));
+  }
+  assert.deepEqual(loadResults(dir).map((r) => r.case), ["p", "q"]);
+  fs.writeFileSync(path.join(dir, "results.json"), JSON.stringify([run("merged")]));
+  assert.deepEqual(loadResults(dir).map((r) => r.case), ["merged"], "有合并好的 results.json 时用它");
+  assert.throws(() => loadResults(path.join(dir, "nope")), /没有评估结果/);
 });

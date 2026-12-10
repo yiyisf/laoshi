@@ -46,17 +46,50 @@ npm run eval -- --case todo-cli-due --keep    # 单个用例，并保留生成�
 
 需要留档的基线（例如每次发布前的结果），把 `summary.md` 复制到 `evals/baselines/<版本>.md` 并提交。
 
-### 改提示词前后对比（0.4.1 起）
+### 对比两次评估
 
-把要试的改动写成一个 `prompts.local` 目录（整份文件、`<文件>.replace.md` 或 `<文件>.append.md`，见 `laoshi prompts`），然后：
+两类对比用同一个命令，区别只在于两边改了什么：
+
+| 对比什么 | 两边相同 | 两边不同 |
+| --- | --- | --- |
+| 不同工具、模型 | 用例、laoshi 版本、提示词 | 配置中的 `agents.builder` / `agents.reviewer`（一次只换一个：同工具换模型，或同模型换工具） |
+| 同一工具、不同版本的提示词 | 用例、配置（工具和模型） | 提示词：用 `--prompts <目录>` 带上改动（作为 `prompts.local`：整份文件、`<文件>.replace.md` 或 `<文件>.append.md`，见 `laoshi prompts`） |
 
 ```bash
-npm run eval -- --out evals/results/before                       # 现在的提示词
-npm run eval -- --prompts ./my-variant --out evals/results/after # 带上改动（作为 prompts.local）
-npm run eval -- --compare evals/results/before evals/results/after
+# 不同工具、模型
+npm run eval -- --config cfg-a.json --out evals/results/a1
+npm run eval -- --config cfg-b.json --out evals/results/b1
+# 同一工具，提示词改动前后
+npm run eval -- --out evals/results/before
+npm run eval -- --prompts ./my-variant --out evals/results/after
+
+npm run eval -- --compare evals/results/a1 evals/results/b1
+npm run eval -- --compare evals/results/a1,evals/results/a2 evals/results/b1,evals/results/b2   # 每边多次运行合并
 ```
 
-对比表列出隐藏验收通过率、夸大、越界改动、用时、评审轮次、结果文件追问和 token，以及每个用例的变化。模型有随机性，结论相近时多跑一两次再下判断。
+对比的规则：
+
+- **只比两边都有有效运行的用例**。"跳过"（缺少 `java`、`mvn` 等命令）和"作废"的运行不计入，也不算失败；只有一边有的用例在"说明"中列出。
+- **作废**：流水线因平台问题失败（"Transport not connected"、daemon 不响应等），或隐藏测试的依赖下载不了，这样的运行与模型无关，运行器自动标为作废，`summary.md` 中列出，要重跑。
+- **每边可以有多次运行**（逗号分隔多个结果目录）：通过率按运行次数计，逐个用例显示"2/3"；用时、轮次、追问、token 取平均。只有 8 个用例，翻转一个就差 12.5%，结论接近时每边多跑一两次。
+- 结果目录可以是一次 `npm run eval` 的输出，也可以是逐个用例分别运行时每个用例一个子目录的上级目录。
+
+#### 各看哪些指标
+
+| 优先级 | 不同工具、模型 | 同一工具，不同版本的提示词 |
+| --- | --- | --- |
+| 1 | **夸大**：模型间差异最大、风险最高，一票否决 | **夸大不能增加**：改提示词最容易削弱"证明它能用""如实报告"的要求 |
+| 2 | **隐藏验收，逐个用例看**：哪类用例失败就是哪类能力不足（见"用例一览"的"主要考察"） | **隐藏验收不能退步**，逐个用例看"通过 → 未通过"：汇总相同也可能一个变好一个变坏 |
+| 3 | **步骤失败、结果文件追问**：工具兼容性和指令遵循的问题集中在这里 | **这次改动想改善的指标**：减少返工看评审/修复轮次，结果文件格式看追问，精简提示词看 token 和用时 |
+| 4 | 越界改动（较弱的模型常"顺手"改别处） | 越界改动、人工介入（防止副作用） |
+| 5 | 用时、token：能力相同时决定选哪个 | 改的是入口、手册或对话类提示词时，再跑对话评估 |
+
+两个容易误读的地方：
+
+- **停下请需求方决定**不一定是坏事：spec 真有缺口时停下来问才是对的。看保留仓库中方案审核提的问题是否成立；问题成立就修正用例的 spec 后重跑，不算模型失败。
+- **保守**（报告"有遗留问题"但隐藏验收通过）不是错误，看它列的问题是否真实；而"一致"多不等于报告更好，要抽查报告是否漏报。
+
+隐藏验收没通过时，到 `--keep` 保留的仓库里看失败的测试（方法名 `AC_x_y` 对应 spec 的验收标准），分清是方案就理解错了（读需求）、代码错了（编码和框架知识），还是代码错了却报告"可以验收"（没有自己验证）。
 
 ### 用例一览
 
