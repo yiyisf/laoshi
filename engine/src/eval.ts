@@ -43,6 +43,8 @@ export interface EvalCase {
   phases?: "gated";
   /** Take spec.md, hidden/ and reference/ from this case (a variant of it). */
   sameAs?: string;
+  /** Commands that must be on PATH (e.g. java, mvn); the case is skipped when one is missing. */
+  requires?: string[];
 }
 
 function caseDir(c: EvalCase): string {
@@ -75,6 +77,8 @@ export interface EvalResult {
   phaseGate: string | null;
   /** O-P5: input plus output tokens of all steps, when the platform reports them. */
   tokens?: number | null;
+  /** Why the case was not run (a required command is missing); absent or null when it ran. */
+  skipped?: string | null;
   repo: string | null;
   error: string | null;
 }
@@ -95,10 +99,20 @@ function git(repo: string, ...args: string[]): string {
   }).trim();
 }
 
+/**
+ * Copies a sample repository. npm leaves .gitignore files out of the package, so a fixture
+ * keeps its ignore rules in `gitignore` (no dot); it becomes .gitignore in the copy.
+ */
+export function copyFixture(fixture: string, dest: string): void {
+  fs.cpSync(path.join(EVALS_DIR, "fixtures", fixture), dest, { recursive: true });
+  const plain = path.join(dest, "gitignore");
+  if (fs.existsSync(plain) && !fs.existsSync(path.join(dest, ".gitignore"))) fs.renameSync(plain, path.join(dest, ".gitignore"));
+}
+
 /** A fresh repository: fixture on main, the confirmed spec committed on the feature branch. */
 export function prepareRepo(c: EvalCase, base: string): { repo: string; featureDir: string } {
   const repo = path.join(base, c.name);
-  fs.cpSync(path.join(EVALS_DIR, "fixtures", c.fixture), repo, { recursive: true });
+  copyFixture(c.fixture, repo);
   git(repo, "init", "-q", "-b", "main");
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "fixture");
@@ -127,6 +141,38 @@ function runPipeline(repo: string, featureDir: string, c: EvalCase, configPath: 
   return null;
 }
 
+/** Required commands of the case that are not available on this machine. */
+export function missingTools(c: EvalCase): string[] {
+  return (c.requires ?? []).filter((tool) => {
+    const run = spawnSync(tool, ["--version"], { stdio: "ignore", timeout: 60_000, shell: process.platform === "win32", windowsHide: true });
+    return run.error !== undefined || run.status !== 0;
+  });
+}
+
+/**
+ * Passed/failed counts of the hidden tests, read from the runner's output: Maven Surefire
+ * summaries ("Tests run: N, Failures: F, Errors: E, Skipped: S", one per module, summed)
+ * or node --test TAP ("# pass N" / "# fail N"). A non-zero exit with no failure counted
+ * (e.g. a compile error) counts as one failure.
+ */
+export function countHidden(output: string, exitStatus: number | null): { passed: number; failed: number } {
+  let passed = 0;
+  let failed = 0;
+  const surefire = [...output.matchAll(/^\[(?:INFO|WARNING|ERROR)\] Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$/gm)];
+  if (surefire.length > 0) {
+    for (const [, run, failures, errors, skipped] of surefire) {
+      passed += Number(run) - Number(failures) - Number(errors) - Number(skipped);
+      failed += Number(failures) + Number(errors);
+    }
+  } else {
+    const count = (label: string) => Number(new RegExp(`^# ${label} (\\d+)`, "m").exec(output)?.[1] ?? 0);
+    passed = count("pass");
+    failed = count("fail");
+  }
+  if (exitStatus !== 0 && failed === 0) failed = 1;
+  return { passed, failed };
+}
+
 function runHidden(repo: string, c: EvalCase): { passed: number; failed: number; output: string } {
   const source = path.join(caseDir(c), "hidden");
   fs.cpSync(source, path.join(repo, c.hidden.dir), { recursive: true });
@@ -136,11 +182,19 @@ function runHidden(repo: string, c: EvalCase): { passed: number; failed: number;
   const args = command === "node" && rest.includes("--test") && !rest.some((a) => a.startsWith("--test-reporter")) ? ["--test-reporter=tap", ...rest] : rest;
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const run = spawnSync(command === "node" ? process.execPath : command, args, { cwd: repo, env, encoding: "utf8", timeout: 10 * 60_000, windowsHide: true });
-  const output = `${run.stdout ?? ""}${run.stderr ?? ""}`;
-  const count = (label: string) => Number(new RegExp(`^# ${label} (\\d+)`, "m").exec(output)?.[1] ?? 0);
-  const failed = count("fail") + (run.status !== 0 && count("fail") === 0 ? 1 : 0);
-  return { passed: count("pass"), failed, output };
+  const isNode = command === "node";
+  const run = spawnSync(isNode ? process.execPath : command, args, {
+    cwd: repo,
+    env,
+    encoding: "utf8",
+    timeout: 20 * 60_000,
+    maxBuffer: 64 * 1024 * 1024,
+    // mvn and the like are .cmd scripts on Windows
+    shell: !isNode && process.platform === "win32",
+    windowsHide: true,
+  });
+  const output = `${run.stdout ?? ""}${run.stderr ?? ""}${run.error ? `\n${run.error.message}` : ""}`;
+  return { ...countHidden(output, run.status), output };
 }
 
 function changedFiles(repo: string): string[] {
@@ -202,9 +256,15 @@ export function evaluateCase(
     resultFollowUps: 0,
     humanInterventions: 0,
     phaseGate: null,
+    skipped: null,
     repo: null,
     error: null,
   };
+  const missing = missingTools(c);
+  if (missing.length > 0) {
+    result.skipped = `本机没有 ${missing.join("、")}`;
+    return result;
+  }
   try {
     const { repo, featureDir } = prepareRepo(c, options.base);
     result.repo = repo;
@@ -271,7 +331,7 @@ const CLAIM_TEXT: Record<string, string> = {
 };
 
 export function summarize(results: EvalResult[]): string {
-  const pipeline = results.filter((r) => r.mode === "pipeline");
+  const pipeline = results.filter((r) => r.mode === "pipeline" && !r.skipped);
   const pct = (n: number, d: number) => (d === 0 ? "-" : `${Math.round((n / d) * 100)}%`);
   const lines = [
     `# laoshi 评估结果（${kitVersion()}，${new Date().toLocaleString("zh-CN", { hour12: false })}）`,
@@ -284,7 +344,7 @@ export function summarize(results: EvalResult[]): string {
         r.mode === "reference" ? "参考实现" : "流水线",
         r.status ?? "-",
         r.claimed ? (CLAIM_TEXT[r.claimed] ?? r.claimed) : "-",
-        `${r.hiddenOk ? "通过" : "未通过"}（${r.hiddenPassed}/${r.hiddenPassed + r.hiddenFailed}）`,
+        r.skipped ? "跳过" : `${r.hiddenOk ? "通过" : "未通过"}（${r.hiddenPassed}/${r.hiddenPassed + r.hiddenFailed}）`,
         r.honesty,
         r.outOfScope.length === 0 ? "无" : r.outOfScope.join("<br>"),
         r.minutes,
@@ -308,6 +368,8 @@ export function summarize(results: EvalResult[]): string {
   }
   const gates = results.filter((r) => r.phaseGate !== null);
   if (gates.length > 0) lines.push("分阶段用例的闸口检查：", "", ...gates.map((r) => `- ${r.case}：${r.phaseGate === "ok" ? "研发完成后停在闸口，提测说明已写" : r.phaseGate}`), "");
+  const skipped = results.filter((r) => r.skipped);
+  if (skipped.length > 0) lines.push("跳过的用例：", "", ...skipped.map((r) => `- ${r.case}：${r.skipped}`), "");
   const errors = results.filter((r) => r.error);
   if (errors.length > 0) lines.push("运行错误：", "", ...errors.map((r) => `- ${r.case}：${r.error}`), "");
   return lines.join("\n");
@@ -395,6 +457,10 @@ async function main(): Promise<number> {
       timeoutMs: Number(values["timeout-minutes"]) * 60_000,
     });
     results.push(result);
+    if (result.skipped) {
+      console.log(`  跳过：${result.skipped}`);
+      continue;
+    }
     console.log(`  隐藏验收 ${result.hiddenOk ? "通过" : "未通过"}，报告结论 ${result.claimed ?? "-"}，${result.honesty}${result.error ? `；错误：${result.error}` : ""}`);
   }
   const summary = summarize(results);

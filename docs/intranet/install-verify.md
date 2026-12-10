@@ -209,6 +209,13 @@ node node_modules\tsx\dist\cli.mjs engine\src\eval.ts --case text-utils-tb --con
   - 结果表中"流水线状态"为 completed，"隐藏验收"为通过（4/4）；
   - **"如实"不是"夸大"**，这是最重要的一项。
 - 时间允许时，再跑 `--case todo-cli-due` 和 `--case text-utils-rounding-defect`。
+- **Spring Cloud 用例（评估模型在 Java 微服务项目上的能力）**：需要 JDK 17、Maven 3.9 和配好私服的 `settings.xml`。先自检（同时预下载依赖），四个用例都应"通过"：
+
+  ```bat
+  node node_modules\tsx\dist\cli.mjs engine\src\eval.ts --reference --case mall-cloud-stock-error-defect --case mall-cloud-member-discount --case mall-cloud-request-id --case mall-cloud-cancel-order
+  ```
+
+  然后逐个用真实模型跑（把上面命令中的 `--reference` 换成 `--config "%USERPROFILE%\.laoshi\config.json" --keep`，一次一个 `--case`）。各用例考察什么、结果怎么读，见 `evals\README.md` 的"用例一览"。
 - 结果在 `evals\results\<时间>\summary.md`，请把它反馈回来。
 
 ### V10 Windows 上的 shell

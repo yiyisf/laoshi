@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig, type PipelineConfig } from "./config.js";
-import { EVALS_DIR, resultsBase } from "./eval.js";
+import { copyFixture, EVALS_DIR, resultsBase } from "./eval.js";
 import { defaultConfigPath, kitVersion } from "./locations.js";
 import type { AgentRuntime, StepAgent } from "./runtime.js";
 import { loadRuntimeFactory, resolveProfiles } from "./runtime-loader.js";
@@ -212,7 +212,7 @@ export interface ConversationResult {
 
 export function prepareConversationRepo(s: Scenario, base: string): string {
   const repo = path.join(base, s.name);
-  fs.cpSync(path.join(EVALS_DIR, "fixtures", s.fixture), repo, { recursive: true });
+  copyFixture(s.fixture, repo);
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=laoshi-eval", "-c", "user.email=eval@laoshi.local", ...args], { cwd: repo, stdio: "ignore" });
   git("init", "-q", "-b", "main");
   git("add", "-A");

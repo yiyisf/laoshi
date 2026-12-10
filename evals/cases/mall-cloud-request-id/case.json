@@ -1,0 +1,12 @@
+{
+  "title": "Spring Cloud：请求链路标识 X-Request-Id 在服务入口生成并经 Feign 透传（横切关注点、两个服务共用）",
+  "fixture": "mall-cloud",
+  "feature": "20261209-request-id",
+  "profile": "quick",
+  "requires": ["java", "mvn"],
+  "scope": ["common/", "inventory-service/", "order-service/"],
+  "hidden": {
+    "dir": ".",
+    "command": ["mvn", "-B", "-ntp", "-fae", "test", "-Dtest=Hidden*", "-Dsurefire.failIfNoSpecifiedTests=false"]
+  }
+}
