@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 // @ts-expect-error plain ESM script without types
 import * as team from "../team-server/laoshi-team.mjs";
+
+// The team server runs on Linux (systemd, runuser, file modes); these tests do not apply on Windows.
+const skip = process.platform === "win32" ? "团队服务器只支持 Linux" : false;
+const test = (name: string, fn: () => void) => nodeTest(name, { skip }, fn);
 
 interface Call {
   cmd: string;
@@ -35,7 +39,7 @@ function server(settings: Record<string, unknown> = {}, paseo: Record<string, un
       if (cmd === "useradd") accounts.add(args[args.length - 1]);
       return { status: 0, out: cmd === "systemctl" && args[0] === "is-active" ? "active\n" : "" };
     },
-    account: (user: string) => (accounts.has(user) ? { uid: process.getuid!(), gid: process.getgid!(), home: path.join(root, "home", user) } : null),
+    account: (user: string) => (accounts.has(user) ? { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0, home: path.join(root, "home", user) } : null),
     chown() {},
     hash: (pw: string) => `$2b$12$fake-${pw}-${++n}`,
     sleep() {},
