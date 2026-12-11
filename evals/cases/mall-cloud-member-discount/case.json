@@ -7,6 +7,6 @@
   "scope": ["common/", "order-service/"],
   "hidden": {
     "dir": ".",
-    "command": ["mvn", "-B", "-ntp", "-fae", "test", "-Dtest=Hidden*", "-Dsurefire.failIfNoSpecifiedTests=false"]
+    "command": ["mvn", "-B", "-ntp", "-U", "-fae", "test", "-Dtest=Hidden*", "-Dsurefire.failIfNoSpecifiedTests=false"]
   }
 }

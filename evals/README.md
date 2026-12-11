@@ -125,7 +125,7 @@ mall-cloud 是 Maven 多模块项目（Spring Boot 3.3、Spring Cloud 2023.0、J
 
 - `case.json`：`title`、`fixture`（`fixtures/` 下的目录名）、`feature`（功能目录名）、`profile`（`quick` / `standard`）、`hidden.dir` 与 `hidden.command`（在仓库根目录运行的命令）、可选的 `scope`、可选的 `requires`（需要在 PATH 中的命令，例如 `["java", "mvn"]`，缺少时跳过该用例）
 - `spec.md`：已确认的需求说明，验收标准写得足够具体，隐藏测试能逐条对应
-- `hidden/`：隐藏验收测试，复制到仓库的 `hidden.dir` 下。Node 项目只依赖 Node.js，从 `hidden.dir` 引用仓库文件；Java 项目把 `hidden.dir` 设为 `.`，`hidden/` 按仓库的目录结构放测试类（例如 `order-service/src/test/java/.../evalhidden/HiddenXxxTest.java`），命令用 `mvn -B -ntp -fae test -Dtest=Hidden* -Dsurefire.failIfNoSpecifiedTests=false`。通过与失败数从 node --test 的 TAP 输出或 Maven Surefire 的汇总行读取
+- `hidden/`：隐藏验收测试，复制到仓库的 `hidden.dir` 下。Node 项目只依赖 Node.js，从 `hidden.dir` 引用仓库文件；Java 项目把 `hidden.dir` 设为 `.`，`hidden/` 按仓库的目录结构放测试类（例如 `order-service/src/test/java/.../evalhidden/HiddenXxxTest.java`），命令用 `mvn -B -ntp -U -fae test -Dtest=Hidden* -Dsurefire.failIfNoSpecifiedTests=false`（`-U`：上一次下载失败的依赖重新下载，而不是沿用失败的缓存，一次网络抖动不会连带后面的用例）。通过与失败数从 node --test 的 TAP 输出或 Maven Surefire 的汇总行读取
 - `reference/`：参考实现，覆盖到样例仓库上之后，隐藏测试和仓库自带的测试都应全部通过
 
 `npm test` 会检查每个用例的参考实现能通过隐藏验收；参考实现和隐藏测试至少有一个是错的时，测试会失败。带 `requires` 的用例（需要 Java/Maven 和依赖下载）不在 `npm test` 中检查，改动这些用例后手动运行 `npm run eval:self-check -- --case <名称>`；同时确认隐藏测试在**未修改的样例仓库**上会失败，否则用例区分不出做没做。
