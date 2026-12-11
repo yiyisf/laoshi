@@ -12,4 +12,4 @@
 | [0006 确定性引擎 + 平台能力层：先手写，后生成](0006-deterministic-engine-platform-capabilities.md) | 已采纳（已通过四个手写适配器与一致性测试落地） |
 | [0007 一次安装，多库共用；库内只放专属配置](0007-one-install-many-repos.md) | 已采纳（决定 1–7 已完整实现：含 `requiredVersion` 与升级前检查） |
 | [0008 能力按来源分层，平台插件作为适配器的一部分](0008-capability-sources-and-platform-plugin.md) | 已采纳（能力分层、`builtin` 能力与 dsh 插件已落地，契约已同步） |
-| [0009 团队服务部署：身份由 laoshi 在 Web 层识别，平台以服务账号运行](0009-team-server-identity.md) | 提议 |
+| [0009 团队服务部署：服务器上每人一个 Paseo daemon，客户端远程连接](0009-team-server-identity.md) | 提议 |

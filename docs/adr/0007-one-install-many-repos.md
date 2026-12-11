@@ -3,7 +3,7 @@
 - 状态：已采纳（决定 1–7 已完整实现：安装根、两层配置、代码库/使用者标识、版本要求检查及升级前运行中需求检查）
 - 日期：2026-10-28
 - 关联：[ADR 0003](0003-generate-once-then-lock.md)、[ADR 0004](0004-external-contracts-stay-stable.md)、[ADR 0006](0006-deterministic-engine-platform-capabilities.md)
-- 补充：团队服务部署下的使用者识别与凭据，见 [ADR 0009](0009-team-server-identity.md)（补充决定 5，不取代）
+- 补充：团队服务器上每人一个安装根、使用者与凭据的来源，见 [ADR 0009](0009-team-server-identity.md)（补充决定 5，不取代）
 
 ## 背景
 
