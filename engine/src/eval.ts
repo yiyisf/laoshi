@@ -418,7 +418,6 @@ export function summarize(results: EvalResult[]): string {
   return lines.join("\n");
 }
 
-/** O-P5: the metrics of two runs side by side, per case and in total, as markdown. */
 /**
  * Results of one evaluation run: a results directory with results.json, or (runs made one case
  * at a time) a directory whose subdirectories each have one.
@@ -434,6 +433,7 @@ export function loadResults(dir: string): EvalResult[] {
 }
 
 /**
+ * O-P5: the metrics of two sides, per case and in total, as markdown.
  * Compares two sides, e.g. two tool + model combinations, or prompts before / after a change.
  * Each side may hold several runs of the same cases (repeat runs average out the model's
  * randomness). Only countable runs (not skipped, not invalid) of the cases both sides have
