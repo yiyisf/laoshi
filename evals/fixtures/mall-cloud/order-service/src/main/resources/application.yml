@@ -1,0 +1,24 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: order-service
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 3000
+
+# 库存服务地址（生产环境经注册中心发现）
+inventory:
+  url: http://localhost:8082
+
+# 商品单价（元）
+order:
+  prices:
+    "[SKU-1]": 19.90
+    "[SKU-2]": 5.00
+    "[SKU-3]": 0.30

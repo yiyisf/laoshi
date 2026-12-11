@@ -68,7 +68,7 @@ const HELP = `laoshi ${version}（${kitRoot}）
   laoshi mcp [--read-only]     以 MCP 服务（stdio）提供需求列表、详情、文档、统计和操作，任何支持 MCP 的 agent 平台都能用
   laoshi flow show [--type <类型>] [--profile <档位>]
                                预览这个项目的需求会走哪些步骤（含配置的流程扩展和停下等人的地方）
-  laoshi eval [--case <用例>] [--compare <A> <B>] [--prompts <目录>]
+  laoshi eval [--case <用例>] [--compare <A>[,<A2>…] <B>[,<B2>…]] [--prompts <目录>]
                                端到端评估（真实平台和 agent），结果写到 ./laoshi-eval-results/（见 evals/README.md）
   laoshi eval-conversation [--scenario <剧本>]
                                对话评估：一个 agent 扮演需求方，程序检查加评分 agent 打分

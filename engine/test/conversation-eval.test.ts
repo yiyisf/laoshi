@@ -117,9 +117,9 @@ test("提示词评测（O-P5）：两次运行逐项对比；变体作为 prompt
   const a = [run("x", {}), run("y", { hiddenOk: false, honesty: "夸大" })];
   const b = [run("x", { tokens: 80_000, minutes: 25 }), run("y", {})];
   const text = compareResults(a, b, ["before", "after"]);
-  assert.match(text, /\| 隐藏验收通过率 \| 50% \| 100% \|/);
+  assert.match(text, /\| 隐藏验收通过率 \| 50%（1\/2） \| 100%（2\/2）（\+50%） \|/);
   assert.match(text, /\| 夸大（越少越好） \| 1 \| 0（-1） \|/);
-  assert.match(text, /\| token \| 200000 \| 180000（-20000） \|/);
+  assert.match(text, /\| 平均 token \| 100000 \| 90000（-10000） \|/);
   assert.match(text, /\| y \| 未通过 → 通过 \| 夸大 → 一致 \|/);
 
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "laoshi-variant-"));
