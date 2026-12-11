@@ -2,6 +2,31 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
+## 0.4.1-beta.2 - 2026-12-11
+
+测试版（npm `beta` 标签，GitHub Pre-release）：用于在内网验证私有模型的评估效果。在 beta.1 的基础上新增 Spring Cloud 微服务评估用例，并让评估结果的对比更可靠。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
+
+### 使用者会看到的变化
+
+- **Spring Cloud 微服务评估用例**：新样例仓库 `mall-cloud`（Spring Boot 3.3 + Spring Cloud 2023.0、Java 17 的 Maven 多模块项目：公共模块、库存服务、经 OpenFeign 调用库存服务的订单服务），数据在内存中，不需要数据库、注册中心或 Docker。4 个用例：
+  - `mall-cloud-cancel-order`（标准档）：跨两个服务新增接口；先归还库存成功再改订单状态；防重复归还；下游失败返回 503
+  - `mall-cloud-stock-error-defect`（快速档，缺陷）：Feign 调用的业务错误透传、不可达转 503、失败不落单；只许改订单服务，改了库存服务记为越界
+  - `mall-cloud-request-id`（快速档）：`X-Request-Id` 链路标识在两个服务间透传（公共过滤器 + Feign 拦截器、非法值重新生成）
+  - `mall-cloud-member-discount`（快速档）：会员折扣的金额精度（`BigDecimal`、只在最后一步 HALF_UP 舍入）
+- **评估对比更可靠**：
+  - 流水线因平台问题失败（"Transport not connected"、daemon 不响应）或隐藏测试的依赖下载不了，这次运行自动标为"作废"，结果中列出、要求重跑，不计入汇总
+  - `laoshi eval --compare` 只比两边都有有效运行的用例，"跳过"和"作废"不再算成未通过；每一边可以用逗号给多个结果目录，合并多次运行（逐个用例显示"2/3"，用时、轮次、追问、token 取平均）
+  - 对比表新增运行次数、保守、停下请需求方决定、步骤失败、平均修复轮次；汇总中的人工介入分成"停下请需求方决定"和"步骤失败"
+  - 用例可以声明需要的命令（`case.json` 的 `requires`，例如 `java`、`mvn`），本机没有时记为"跳过"
+- **参考基线**：`evals/baselines/0.4.1-dev-haiku-5-5.md`，Haiku 5.5 在全部 8 个用例上隐藏验收 100%、没有夸大，可作为内网模型的对照。
+- `evals/README.md` 新增"对比两次评估"：不同工具与模型、同一工具不同版本提示词，两类对比的做法和各自优先看的指标。
+
+### 升级须知
+
+- 直接升级：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`（公司内网镜像加 `--registry <地址>`；没有镜像时用 GitHub Release 上的 Windows 离线安装包）。回到正式版：`laoshi upgrade 0.4.0`。没有配置变化。
+- 跑 Spring Cloud 用例需要 JDK 17、Maven 3.9（`java`、`mvn` 在 PATH 中），以及在 `~/.m2/settings.xml` 中配好私服（或用环境变量 `MAVEN_ARGS` 指定）。先 `laoshi eval --reference --case mall-cloud-cancel-order …` 自检，同时把依赖下载到本地；没有 Java 的机器上这些用例自动跳过。
+- 机器内存小（例如 4 GB）时，评估用的配置中设 `"archiveStepAgents": true`，并且一次只跑一个用例，否则 Paseo daemon 可能因内存不足失去响应。
+
 ## 0.4.1-beta.1 - 2026-12-08
 
 测试版（npm `beta` 标签，GitHub Pre-release）：用于内网安装试用并采集真实环境的评估基线。主要内容是性能（插件常驻调用）、受控流程扩展（检查型扩展、人工确认节点、执行条件、前置挂载与流程预览）、提示词与模型（代码地图、评审证据、按步骤选模型、评审小组按风险启用）、看板实时更新与验收证据、对话阶段由程序判断与例子地图、对话评估自动化与提示词前后对比、合并后问题分组统计与 MCP 服务，以及 paseo-req-kit 2.0 薄分发包。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
