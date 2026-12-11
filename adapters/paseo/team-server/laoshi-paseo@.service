@@ -1,0 +1,32 @@
+# 每个使用者一个 Paseo daemon（laoshi team-server，见 docs/guide/团队服务部署.md）。
+# 安装：cp laoshi-paseo@.service /etc/systemd/system/ && systemctl daemon-reload
+# 不要手动 enable：laoshi team-server add <账号> 会生成这个人的配置后再启动 laoshi-paseo@<账号>。
+[Unit]
+Description=Paseo daemon for %i (laoshi team server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%i
+# 以这个人的身份、在他的主目录下运行；agent 继承下面两个环境文件
+WorkingDirectory=~
+# 环境文件由 systemd 以 root 读取后再切换到 User=，所以都是 root 所有、0600，使用者不需要读权限。
+# （系统单元里的 %h 是 /root，不是 User= 的主目录，所以不放在使用者主目录下。）
+# 团队共用：出网代理、模型地址与密钥、工具链 PATH
+EnvironmentFile=/etc/laoshi-team/team.env
+# 每人一份：LAOSHI_USER 和 laoshi 连接本 daemon 用的密码（laoshi team-server add 生成）
+EnvironmentFile=/etc/laoshi-team/users/%i.env
+# 不要在任何环境文件里写 PASEO_PASSWORD / PASEO_LISTEN 等 PASEO_* 变量：前台运行的 daemon
+# 会让它们覆盖 config.json（实测：继承的 PASEO_PASSWORD 让本人的密码失效）
+# $HOME 是 User= 账号的主目录（systemd 设置）
+ExecStart=/bin/sh -c 'exec /opt/laoshi-team/node_modules/.bin/paseo daemon run --home "$HOME/.paseo"'
+Restart=on-failure
+RestartSec=10
+# 停止时给运行中的 agent 收尾的时间
+TimeoutStopSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

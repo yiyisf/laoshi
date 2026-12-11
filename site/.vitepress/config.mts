@@ -93,6 +93,7 @@ export default defineConfig({
             { text: "在摸高上使用", link: "/guide/mogao" },
             { text: "只用命令行 agent", link: "/guide/cli" },
             { text: "内网安装与验证", link: "/guide/intranet" },
+            { text: "团队服务部署（每人一个 Paseo daemon）", link: "/guide/team-server" },
             { text: "项目定制与运行规则", link: "/guide/project" },
             { text: "维护者指南", link: "/guide/maintainer" },
             { text: "真实环境走查清单", link: "/guide/walkthrough" },

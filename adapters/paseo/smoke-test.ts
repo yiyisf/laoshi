@@ -16,6 +16,7 @@ import { parseArgs } from "node:util";
 import { type AgentProfile, loadConfig, type PipelineConfig } from "../../engine/src/config.js";
 import { checkProfile as checkProfileWith, type Client, connect, type Report, resolveWithDaemon } from "./daemon-check.js";
 import { defaultConfigPath } from "../../engine/src/locations.js";
+import { daemonOf } from "./settings.js";
 
 const HEARTBEAT = path.join(os.tmpdir(), "requirement-pipeline-heartbeat.json");
 
@@ -64,11 +65,13 @@ async function tinyAgent(client: Client, role: string, profile: AgentProfile): P
 
 async function check(config: PipelineConfig): Promise<number> {
   let client: Client;
+  // The address connect() actually uses: platform.paseo.daemonUrl first, then the 1.x top-level field.
+  const { daemonUrl } = daemonOf(config);
   try {
     client = await connect(config);
-    line(true, `已连接 daemon：${config.daemonUrl}`);
+    line(true, `已连接 daemon：${daemonUrl}`);
   } catch (error) {
-    line(false, `无法连接 daemon ${config.daemonUrl}：${(error as Error).message}`);
+    line(false, `无法连接 daemon ${daemonUrl}：${(error as Error).message}`);
     return 1;
   }
   try {

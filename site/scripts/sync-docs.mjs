@@ -21,6 +21,7 @@ export const PAGES = [
   ["docs/guide/维护者指南.md", "guide/maintainer"],
   ["docs/guide/真实环境走查.md", "guide/walkthrough"],
   ["docs/intranet/install-verify.md", "guide/intranet"],
+  ["docs/guide/团队服务部署.md", "guide/team-server"],
   ["adapters/dsh/README.md", "guide/dsh"],
   ["docs/guide/在摸高上使用.md", "guide/mogao"],
   ["adapters/cli/README.md", "guide/cli"],

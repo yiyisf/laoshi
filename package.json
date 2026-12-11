@@ -24,7 +24,7 @@
     "node": ">=22"
   },
   "reqKit": {
-    "paseo": ">=0.11.0 <0.18.0",
+    "paseo": ">=0.11.0 <0.19.0",
     "dsh": ">=0.2.0 <0.3.0",
     "mogao": ">=0.36.0 <1.0.0"
   },
@@ -44,7 +44,7 @@
     "eval:conversation": "tsx engine/src/conversation-eval.ts"
   },
   "dependencies": {
-    "@getpaseo/client": "^0.11.2",
+    "@getpaseo/client": "^0.18.2",
     "tsx": "^4.20.0"
   },
   "devDependencies": {
@@ -61,6 +61,7 @@
     "adapters/*/skill/**",
     "adapters/dsh/plugin/",
     "adapters/paseo/plugin/",
+    "adapters/paseo/team-server/",
     "ui/",
     "adapters/dsh/intranet/",
     "skills/",

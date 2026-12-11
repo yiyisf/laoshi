@@ -79,6 +79,8 @@ const HELP = `laoshi ${version}（${kitRoot}）
                                在本机打开需求看板网页（查看所有需求、产物与待处理操作）
   laoshi plugin install [--yes] | status | remove
                                Paseo 的需求插件（在 Paseo 里看需求、确认方案、停止和继续）
+  laoshi team-server add <账号> | remove | list | status | proxy | sync | report
+                               团队服务器上每人一个 Paseo daemon（root 运行，见 docs/guide/团队服务部署.md）
   laoshi migrate [--apply | --rollback] [--from <目录>] [--to <目录>]
                                从 req-kit 1.x 迁移本机的配置、使用记录和需求状态（默认只预览）
 
@@ -279,6 +281,10 @@ switch (command) {
   case "plugin":
     // laoshi's plugin for Paseo (adapters/paseo/plugin): install | status | remove.
     code = node([path.join(kitRoot, "adapters", "paseo", "plugin-cmd.mjs"), ...rest]);
+    break;
+  case "team-server":
+    // One Paseo daemon per person on a team server (adapters/paseo/team-server, ADR 0009).
+    code = node([path.join(kitRoot, "adapters", "paseo", "team-server", "laoshi-team.mjs"), ...rest]);
     break;
   case "notify-test":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "notify-test.ts"), ...rest]) : 1;
