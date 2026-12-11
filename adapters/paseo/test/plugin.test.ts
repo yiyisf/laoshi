@@ -21,7 +21,8 @@ interface ReqModule {
   activeReq(kitHome: string): string;
   coalesce<T>(ms: number, run: () => Promise<T>): () => Promise<T>;
   kitHomeOf(configured: string, here?: string): string;
-  reqApi(kitHome: () => string): Runner;
+  reqApi(kitHome: () => string, options?: { serve?: boolean }): Runner;
+  closeApiServers(): void;
 }
 interface HandlersModule {
   createHandlers(input: { req: Runner; kitHome: () => string; readOnly: () => Promise<boolean> }): {
@@ -36,7 +37,7 @@ interface PluginCli {
   refreshPlugin(input: { kitRoot?: string; env?: NodeJS.ProcessEnv; log?: (message: string) => void }): boolean;
 }
 const load = <T>(file: string): Promise<T> => import(pathToFileURL(path.join(ROOT, file)).href) as Promise<T>;
-const { activeReq, coalesce, kitHomeOf, reqApi } = await load<ReqModule>("adapters/paseo/plugin/server/req.ts");
+const { activeReq, closeApiServers, coalesce, kitHomeOf, reqApi } = await load<ReqModule>("adapters/paseo/plugin/server/req.ts");
 const { createHandlers } = await load<HandlersModule>("adapters/paseo/plugin/server/handlers.ts");
 
 function kitHomeWith(root: string | null): string {
@@ -68,6 +69,33 @@ test("插件的清单与 laoshi 一致：同一个版本、同样的 Paseo 范�
   assert.equal(new Set(names).size, names.length, "RPC 名称不能重复");
   for (const f of fs.readdirSync(path.join(PLUGIN, "server"))) {
     assert.doesNotMatch(fs.readFileSync(path.join(PLUGIN, "server", f), "utf8"), /from "\.\.\/client|from "react/, `server/${f} 不能用 client 的代码`);
+  }
+});
+
+test("插件后台（O-S1）：读取类调用走常驻的 laoshi api serve；改动类命令和没有 serve 的旧版本照旧每次一个进程", async () => {
+  try {
+    const home = kitHomeWith(ROOT);
+    const served = reqApi(() => home);
+    const first = Date.now();
+    assert.equal(((await served(["version"])) as { kitVersion: string }).kitVersion, PKG.version);
+    const warm = Date.now();
+    for (let i = 0; i < 3; i++) assert.equal(((await served(["version"])) as { apiSchema: number }).apiSchema, 1);
+    // Three warm calls together cost less than the cold one (which started node and compiled the engine).
+    assert.ok(Date.now() - warm < warm - first, `warm ${Date.now() - warm}ms vs cold ${warm - first}ms`);
+    await assert.rejects(served(["status", "nope", "--repo", os.tmpdir()]), (e: ReqError) => e.code === "not_found");
+
+    // An older laoshi: `api serve` is an unknown command there; the plugin falls back by itself.
+    const old = fs.mkdtempSync(path.join(os.tmpdir(), "laoshi-old-kit-"));
+    fs.mkdirSync(path.join(old, "bin"));
+    fs.writeFileSync(
+      path.join(old, "bin", "req.mjs"),
+      `const a = process.argv.slice(3);\nconsole.log(JSON.stringify(a[0] === "serve" ? { schema: 1, error: { code: "bad_arguments", message: "没有 serve" } } : { schema: 1, data: { args: a } }));\n`,
+    );
+    const oldReq = reqApi(() => kitHomeWith(old));
+    assert.deepEqual(await oldReq(["list", "--all"]), { args: ["list", "--all"] });
+    assert.deepEqual(await oldReq(["list"]), { args: ["list"] });
+  } finally {
+    closeApiServers();
   }
 });
 

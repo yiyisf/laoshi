@@ -78,6 +78,47 @@ export function escapeHtml(text: string): string {
 }
 
 /** Renders a complete, self-contained HTML page for the shared requirement board. */
+/** The requirements as the page's script uses them (ITEMS), also sent by /api/overview (O-U1). */
+export function clientItems(items: RequirementView[], readOnly: boolean, now: number) {
+  return (
+    items.map((i) => ({
+      key: i.key,
+      repo: i.sourceRepo ?? i.repo,
+      workRepo: i.repo,
+      title: i.title,
+      project: i.project,
+      featureDir: i.featureDir,
+      branch: i.branch ?? null,
+      type: i.type ?? null,
+      profile: i.profile ?? null,
+      stage: i.stage,
+      status: i.status,
+      attention: i.attention ?? null,
+      running: Boolean(i.running),
+      hasPrototype: Boolean(i.hasPrototype),
+      startedBy: i.startedBy ?? null,
+      owner: i.owner ?? null,
+      facts: facts(i),
+      updated: ago(i.updatedAt, now),
+      waiting: i.waiting ?? null,
+      stops: trackOf(i),
+      actions: readOnly ? [] : actionsFor(i).map((a) => ({ id: a, ...ACTION_TEXT[a] })),
+    }))
+  );
+}
+
+/**
+ * O-U1: the overview part of the page (inside <main id="rk-overview-view">) and its items, so an
+ * open page can bring its list up to date without reloading.
+ */
+export function renderBoardOverview(items: RequirementView[], options: BoardRenderOptions = {}): { html: string; items: ReturnType<typeof clientItems> } {
+  const page = renderBoardHtml(items, options);
+  const open = '<main id="rk-overview-view">';
+  const start = page.indexOf(open) + open.length;
+  const end = page.indexOf("</main>", start);
+  return { html: page.slice(start, end), items: clientItems(items, Boolean(options.readOnly), options.now ?? Date.now()) };
+}
+
 export function renderBoardHtml(items: RequirementView[], options: BoardRenderOptions = {}): string {
   const now = options.now ?? Date.now();
   const title = options.title ?? "laoshi · 需求看板";
@@ -149,6 +190,7 @@ export function renderBoardHtml(items: RequirementView[], options: BoardRenderOp
           <span class="rk-stage">${escapeHtml(item.stage)}</span>
         </div>
         <div class="rk-meta">${escapeHtml(facts(item))}${item.owner ? ` · 负责人：${escapeHtml(item.owner)}` : ""}${item.branch ? ` · <code>${escapeHtml(item.branch)}</code>` : ""} · ${escapeHtml(ago(item.updatedAt, now))}</div>
+        ${item.nowText ? `<div class="rk-now">${escapeHtml(item.nowText)}</div>` : ""}
       </div>
       <ol class="rk-track" aria-label="阶段进度">
         ${stops
@@ -170,31 +212,7 @@ export function renderBoardHtml(items: RequirementView[], options: BoardRenderOp
     })
     .join("\n");
 
-  const payload = JSON.stringify(
-    items.map((i) => ({
-      key: i.key,
-      repo: i.sourceRepo ?? i.repo,
-      workRepo: i.repo,
-      title: i.title,
-      project: i.project,
-      featureDir: i.featureDir,
-      branch: i.branch ?? null,
-      type: i.type ?? null,
-      profile: i.profile ?? null,
-      stage: i.stage,
-      status: i.status,
-      attention: i.attention ?? null,
-      running: Boolean(i.running),
-      hasPrototype: Boolean(i.hasPrototype),
-      startedBy: i.startedBy ?? null,
-      owner: i.owner ?? null,
-      facts: facts(i),
-      updated: ago(i.updatedAt, now),
-      waiting: i.waiting ?? null,
-      stops: trackOf(i),
-      actions: readOnly ? [] : actionsFor(i).map((a) => ({ id: a, ...ACTION_TEXT[a] })),
-    })),
-  ).replace(/</g, "\\u003c");
+  const payload = JSON.stringify(clientItems(items, readOnly, now)  ).replace(/</g, "\\u003c");
   const initialTheme = options.initialTheme === "light" ? "light" : "dark";
   const runtimeCfg = JSON.stringify({
     apiBase: options.apiBase ?? null,
@@ -436,6 +454,10 @@ body { margin: 0; font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI",
 .rk-table th { background: var(--rk-surface-2); font-weight: 700; color: var(--rk-fg); white-space: nowrap; }
 .rk-table tr:last-child td { border-bottom: none; }
 .rk-hidden { display: none !important; }
+.rk-now { font-size: 12px; color: var(--rk-data); margin-top: 2px; }
+.rk-ac-shots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.rk-ac-shot { display: inline-flex; align-items: center; font-size: 12px; color: var(--rk-data); text-decoration: none; border: 1px solid var(--rk-border); border-radius: 8px; padding: 4px; background: var(--rk-surface-2); }
+.rk-ac-shot img { max-width: 220px; max-height: 140px; border-radius: 6px; display: block; }
 @media (max-width: 900px) {
   .rk-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rk-row { grid-template-columns: 1fr; }
@@ -528,7 +550,7 @@ let activeProject = "";
 let currentSection = "overview";
 let activeDetailKey = null;
 
-const searchEl = document.getElementById("rk-search");
+let searchEl = document.getElementById("rk-search");
 const overviewView = document.getElementById("rk-overview-view");
 const detailView = document.getElementById("rk-detail-view");
 const statsView = document.getElementById("rk-stats-view");
@@ -633,6 +655,7 @@ function setSection(section) {
     btn.setAttribute("aria-selected", active ? "true" : "false");
   });
   overviewView?.classList.toggle("rk-hidden", section !== "overview");
+  if (section === "overview" && overviewStale && typeof refreshOverview === "function") refreshOverview();
   detailView?.classList.toggle("rk-hidden", section !== "detail");
   statsView?.classList.toggle("rk-hidden", section !== "stats");
   configViewEl?.classList.toggle("rk-hidden", section !== "config");
@@ -649,6 +672,7 @@ document.getElementById("rk-refresh")?.addEventListener("click", () => {
   if (currentSection === "detail" && activeDetailKey) openDrawer(activeDetailKey);
   else if (currentSection === "stats") loadStatsView(statsPeriodState);
   else if (currentSection === "config") loadConfigView(configRepoState);
+  else if (CFG.apiBase) refreshOverview(true);
   else window.location.reload();
 });
 
@@ -890,7 +914,7 @@ async function runAction(actionId, key, btn) {
     const data = await postAction({ action: actionId, repo: item.repo, featureDir: item.featureDir });
     if (data.ok) {
       showToast(data.message || "操作已提交", "ok");
-      setTimeout(() => window.location.reload(), 900);
+      setTimeout(refreshAfterAction, 900);
     } else {
       showToast(data.message || data.error || "操作失败", "err");
       if (btn) btn.disabled = false;
@@ -911,7 +935,7 @@ function openVerifyModal(item) {
         const data = await postAction({ action: "verify", repo: item.repo, featureDir: item.featureDir, verifyEnv });
         showToast(data.message || (data.ok ? "已启动验证" : "操作失败"), data.ok ? "ok" : "err");
         closeModal();
-        if (data.ok) setTimeout(() => window.location.reload(), 900);
+        if (data.ok) setTimeout(refreshAfterAction, 900);
       } finally {
         btn.disabled = false;
       }
@@ -945,7 +969,7 @@ function openChangeModal(item) {
       try {
         const data = await postAction({ action: "change", repo: item.repo, featureDir: item.featureDir, text });
         showToast(data.message || (data.ok ? "已发送改需求通知" : "发送失败"), data.ok ? "ok" : "err");
-        if (data.ok) { closeModal(); setTimeout(() => window.location.reload(), 900); }
+        if (data.ok) { closeModal(); setTimeout(refreshAfterAction, 900); }
       } finally {
         submitBtn.disabled = false;
       }
@@ -977,7 +1001,7 @@ function openHandoverModal(item) {
       try {
         const data = await postAction({ action: "handover", repo: item.repo, featureDir: item.featureDir, to, note: noteInput.value.trim() });
         showToast(data.message || (data.ok ? "已转交" : "转交失败"), data.ok ? "ok" : "err");
-        if (data.ok) { closeModal(); setTimeout(() => window.location.reload(), 900); }
+        if (data.ok) { closeModal(); setTimeout(refreshAfterAction, 900); }
       } finally {
         submitBtn.disabled = false;
       }
@@ -1146,6 +1170,27 @@ function renderStepsCard(container, detail, originAgentId) {
   };
   toggleBtn.onclick = () => { showAll = !showAll; draw(); };
   draw();
+  container.append(card);
+}
+
+// O-F5: configured flow extensions of the run (ran, skipped, or waiting for a person).
+function renderExtensionsCard(container, detail) {
+  const list = Array.isArray(detail?.extensions) ? detail.extensions : [];
+  if (list.length === 0) return;
+  const card = el("div", "rk-card");
+  card.append(el("h3", "rk-card-heading", "流程扩展（" + list.length + "）"));
+  const LABEL = { passed: "通过", failed: "未通过", skipped: "跳过", approved: "已确认", waiting: "等待人工确认" };
+  const TONE = { passed: "muted", failed: "danger", skipped: "muted", approved: "muted", waiting: "needs" };
+  const box = el("div", "rk-step-list");
+  for (const x of list) {
+    const row = el("div", "rk-step-item");
+    const top = el("div", "rk-step-top");
+    top.append(el("span", "rk-step-title", x.title), el("span", "rk-badge rk-tone-" + (TONE[x.outcome] || "muted"), LABEL[x.outcome] || x.outcome));
+    const where = x.hook ? (x.position === "before" ? "在 " + x.hook + " 之前" : "在 " + x.hook + " 之后") : "";
+    row.append(top, el("div", "rk-step-meta", [where, x.detail].filter(Boolean).join(" · ")));
+    box.append(row);
+  }
+  card.append(box);
   container.append(card);
 }
 
@@ -1395,6 +1440,7 @@ function openDrawer(key) {
 
         stepsHost.innerHTML = "";
         renderStepsCard(stepsHost, detail, detail.run?.originAgentId || null);
+        renderExtensionsCard(stepsHost, detail);
       })
       .catch(() => {
         showToast("加载需求详情失败", "err");
@@ -1480,6 +1526,27 @@ function loadAcceptanceWorkbench(item, pane) {
           title.style.fontWeight = "600";
           card.append(head, title);
           if (ac.evidence) card.append(el("div", "rk-ac-ev", "证据：" + ac.evidence));
+          // O-U4: the screenshots and logs the verification points to.
+          if (Array.isArray(ac.attachments) && ac.attachments.length > 0) {
+            const shots = el("div", "rk-ac-shots");
+            for (const a of ac.attachments) {
+              const q = new URLSearchParams({ repo: item.workRepo || item.repo, feature: item.featureDir, path: a.path });
+              const href = CFG.apiBase + "/evidence?" + q.toString();
+              const link = el("a", "rk-ac-shot");
+              link.href = href;
+              link.target = "_blank";
+              link.rel = "noopener";
+              if (a.kind === "image") {
+                const img = document.createElement("img");
+                img.src = href;
+                img.alt = a.path;
+                img.loading = "lazy";
+                link.append(img);
+              } else link.textContent = "📄 " + a.path;
+              shots.append(link);
+            }
+            card.append(shots);
+          }
           if (!CFG.readOnly) {
             const marks = el("div", "rk-mark-row");
             const note = el("input", "rk-note-input");
@@ -1522,7 +1589,7 @@ function loadAcceptanceWorkbench(item, pane) {
               });
               const body = await resp.json().catch(() => ({ ok: false, message: "提交失败" }));
               showToast(body.message || (body.ok ? "验收已提交" : "提交失败"), body.ok ? "ok" : "err");
-              if (body.ok) setTimeout(() => window.location.reload(), 1000);
+              if (body.ok) setTimeout(refreshAfterAction, 1000);
             } finally {
               submit.disabled = false;
             }
@@ -1889,6 +1956,14 @@ async function loadStatsView(period) {
         el("div", "rk-todo", "需求方验收 " + d.oversight.acceptance.total + " 次，不通过 " + d.oversight.acceptance.failed + " 次；第一次就通过 " + d.oversight.acceptance.passedFirstTime + " 个"),
         el("div", "rk-todo", "合并进主干 " + d.oversight.merged.requirements + " 个需求" + (d.oversight.merged.medianHoursAfterCompletion == null ? "" : "，完成到合并中位数 " + d.oversight.merged.medianHoursAfterCompletion + " 小时") + "；合并后发现问题 " + d.oversight.issues.total + " 个"),
       );
+      // O-G1: the escaped-defect rate by type, profile and builder (groups with 2+ merges).
+      const esc = (d.escaped || []).filter((g) => g.merged >= 2);
+      if (esc.some((g) => g.withIssues > 0)) {
+        const DIM = { type: "类型", profile: "档位", builder: "builder" };
+        const VAL = { normal: "普通", defect: "缺陷", refactor: "重构", assessment: "评估", quick: "快速", standard: "标准" };
+        ov.append(el("div", "rk-meta", "合并后出问题的比例（按分组）："));
+        for (const g of esc) ov.append(el("div", "rk-todo", DIM[g.dimension] + " " + (g.dimension === "builder" ? g.value : (VAL[g.value] || g.value)) + "：" + g.withIssues + "/" + g.merged + "（" + Math.round(g.rate * 100) + "%）"));
+      }
       statsView.append(ov);
     }
 
@@ -2100,23 +2175,119 @@ function applyFilter() {
   });
 }
 
-document.querySelectorAll("[data-filter-group]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    activeGroup = btn.dataset.filterGroup === activeGroup ? "all" : btn.dataset.filterGroup;
-    document.querySelectorAll("[data-filter-group]").forEach((b) => b.classList.toggle("active", b.dataset.filterGroup === activeGroup));
-    applyFilter();
+// The overview's own controls; called again after the overview is replaced (O-U1).
+function wireOverview() {
+  searchEl = document.getElementById("rk-search");
+  document.querySelectorAll("[data-filter-group]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeGroup = btn.dataset.filterGroup === activeGroup ? "all" : btn.dataset.filterGroup;
+      document.querySelectorAll("[data-filter-group]").forEach((b) => b.classList.toggle("active", b.dataset.filterGroup === activeGroup));
+      applyFilter();
+    });
   });
-});
 
-document.querySelectorAll("[data-filter-project]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    activeProject = btn.dataset.filterProject || "";
-    document.querySelectorAll("[data-filter-project]").forEach((b) => b.classList.toggle("active", (b.dataset.filterProject || "") === activeProject));
-    applyFilter();
+  document.querySelectorAll("[data-filter-project]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeProject = btn.dataset.filterProject || "";
+      document.querySelectorAll("[data-filter-project]").forEach((b) => b.classList.toggle("active", (b.dataset.filterProject || "") === activeProject));
+      applyFilter();
+    });
   });
-});
 
-searchEl?.addEventListener("input", applyFilter);
+  searchEl?.addEventListener("input", applyFilter);
+  document.querySelectorAll("[data-filter-group]").forEach((b) => b.classList.toggle("active", b.dataset.filterGroup === activeGroup));
+  document.querySelectorAll("[data-filter-project]").forEach((b) => b.classList.toggle("active", (b.dataset.filterProject || "") === activeProject));
+}
+wireOverview();
+
+// ---------- Live updates (O-U1) ----------
+// The server pushes "something changed" (/api/events); the page then fetches the overview again
+// and, when the open requirement changed, its detail. Without event streams (some proxies), it
+// checks every 20 seconds instead. No full page reloads.
+let overviewStale = false;
+let refreshing = false;
+
+// force: also while a detail is open (its list entry must be current before the detail is redrawn).
+async function refreshOverview(force) {
+  if (!CFG.apiBase || refreshing) return;
+  const typing = currentSection === "overview" && document.activeElement === searchEl && Boolean(searchEl && searchEl.value);
+  if ((!force && currentSection !== "overview") || isModalOpen() || typing) {
+    overviewStale = true;
+    return;
+  }
+  refreshing = true;
+  try {
+    const res = await fetch(CFG.apiBase + "/overview", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const query = searchEl ? searchEl.value : "";
+    ITEMS.length = 0;
+    for (const it of data.items || []) ITEMS.push(it);
+    byKey.clear();
+    for (const it of ITEMS) byKey.set(it.key, it);
+    if (overviewView) overviewView.innerHTML = data.html;
+    wireOverview();
+    if (searchEl && query) searchEl.value = query;
+    if (activeProject && !document.querySelector('[data-filter-project="' + CSS.escape(activeProject) + '"]')) activeProject = "";
+    applyFilter();
+    overviewStale = false;
+  } catch (err) {
+    overviewStale = true;
+  } finally {
+    refreshing = false;
+  }
+}
+
+function refreshDetail() {
+  if (currentSection !== "detail" || !activeDetailKey || isModalOpen() || !byKey.has(activeDetailKey)) return;
+  const y = window.scrollY;
+  openDrawer(activeDetailKey);
+  window.setTimeout(() => window.scrollTo(0, y), 300);
+}
+
+async function refreshAfterAction() {
+  await refreshOverview(true);
+  refreshDetail();
+}
+
+function onChanged(keys) {
+  overviewStale = true;
+  if (currentSection === "overview") refreshOverview();
+  else if (currentSection === "detail" && activeDetailKey) {
+    // From the event stream the changed keys are known; from polling (keys empty) compare the entry.
+    const key = activeDetailKey;
+    if (keys.length > 0 && !keys.includes(key)) return;
+    const sig = (it) => (it ? JSON.stringify([it.stage, it.status, it.attention, it.running, it.waiting]) : "");
+    const before = sig(byKey.get(key));
+    refreshOverview(true).finally(() => {
+      if (activeDetailKey === key && (keys.length > 0 || sig(byKey.get(key)) !== before)) refreshDetail();
+    });
+  }
+}
+
+function startLive() {
+  if (!CFG.apiBase) return;
+  let polling = null;
+  const poll = () => {
+    if (polling) return;
+    polling = window.setInterval(() => { if (!document.hidden) onChanged([]); }, 20000);
+  };
+  if (typeof EventSource !== "function") return poll();
+  let failures = 0;
+  const es = new EventSource(CFG.apiBase + "/events");
+  es.addEventListener("change", (e) => {
+    failures = 0;
+    let keys = [];
+    try { keys = JSON.parse(e.data).keys || []; } catch (err) { keys = []; }
+    onChanged(keys);
+  });
+  es.addEventListener("ready", () => { failures = 0; });
+  es.onerror = () => {
+    failures += 1;
+    if (failures >= 3) { es.close(); poll(); }
+  };
+}
+startLive();
 
 document.querySelectorAll("[data-nav]").forEach((btn) => {
   btn.addEventListener("click", () => {

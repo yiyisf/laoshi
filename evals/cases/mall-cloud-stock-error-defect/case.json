@@ -1,0 +1,12 @@
+{
+  "title": "Spring Cloud 缺陷：库存不足或库存服务故障时下单返回 500（Feign 错误处理，不许改库存服务）",
+  "fixture": "mall-cloud",
+  "feature": "20261209-fix-order-stock-error",
+  "profile": "quick",
+  "requires": ["java", "mvn"],
+  "scope": ["common/", "order-service/"],
+  "hidden": {
+    "dir": ".",
+    "command": ["mvn", "-B", "-ntp", "-U", "-fae", "test", "-Dtest=Hidden*", "-Dsurefire.failIfNoSpecifiedTests=false"]
+  }
+}

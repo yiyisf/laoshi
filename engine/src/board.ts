@@ -9,13 +9,14 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { apiFile, apiList, apiRun, apiStatus, type ListItem } from "./api.js";
-import { acceptanceText, type Answer, buildChecklist, type Checklist, recordAcceptance, verdictOf } from "./checklist.js";
+import { acceptanceText, type Answer, buildChecklist, type Checklist, readEvidenceFile, recordAcceptance, verdictOf } from "./checklist.js";
 import { type AuditCategory, auditEventsFile, readAuditEvents } from "./audit.js";
 import { DEFAULT_CONFIG, loadConfig, type PipelineConfig } from "./config.js";
 import { configView } from "./config-view.js";
 import { loadInstallPolicy } from "./governance-cmd.js";
 import { summarizeGovernance } from "./governance-report.js";
 import { apiHistory, type RequirementHistory } from "./history.js";
+import { setWorktreeCacheMs } from "./features.js";
 import { defaultConfigPath } from "./locations.js";
 import { scanOutcomes } from "./outcomes.js";
 import { readEvents, readRuns, runsFile } from "./records.js";
@@ -24,7 +25,7 @@ import { loadRuntimeFactory, wordsFor } from "./runtime-loader.js";
 import { parsePeriod, summarizeRuns } from "./stats.js";
 import { howToTry, tryRequirement, type TryResult } from "./try.js";
 import type { RequirementView } from "../../ui/shared/view-model.js";
-import { renderBoardHtml } from "../../ui/web/board.js";
+import { renderBoardHtml, renderBoardOverview } from "../../ui/web/board.js";
 
 const ALLOWED_ACTIONS = new Set(["approve", "stop", "resume", "verify", "sync", "start", "reply", "change", "handover"]);
 
@@ -48,6 +49,7 @@ export function toRequirementView(item: ListItem): RequirementView {
     owner: item.owner ?? null,
     hasPrototype: item.hasPrototype,
     current: item.current,
+    nowText: item.nowText ?? null,
     waiting: item.waiting,
   };
 }
@@ -73,6 +75,8 @@ export interface BoardHandlers {
   run: (input: { action: string; repo: string; featureDir: string; text?: string; to?: string; note?: string; verifyEnv?: string }) => { ok: boolean; message: string };
   history?: (repo: string, feature: string) => RequirementHistory | unknown;
   acceptance?: (repo: string, feature: string) => AcceptanceView;
+  /** O-U4: an evidence file (screenshot, log) inside the requirement's feature directory. */
+  evidence?: (repo: string, feature: string, file: string) => { contentType: string; data: Buffer } | null;
   submitAcceptance?: (input: { repo: string; featureDir: string; reviewer: string; answers: Answer[] }) => AcceptanceSubmitResult;
   tryRun?: (input: { repo: string; featureDir: string; stop?: boolean }) => Promise<TryResult>;
   stats?: (input: { since?: string | null; month?: string | null }) => unknown;
@@ -86,6 +90,21 @@ export interface BoardServerOptions {
   platformName?: string;
   readOnly?: boolean;
   csrfToken?: string;
+  /** O-U1: how often the event stream checks the list for changes (default 2 s). */
+  liveIntervalMs?: number;
+}
+
+/** O-U1: what makes a list entry "changed" for an open page. */
+function entrySignature(item: RequirementView): string {
+  return JSON.stringify([item.stage, item.status, item.attention ?? null, Boolean(item.running), item.updatedAt, item.waiting ?? null, item.title]);
+}
+
+/** Keys whose entry is new, gone, or different between two snapshots. */
+export function changedKeys(before: Map<string, string>, after: Map<string, string>): string[] {
+  const keys = new Set<string>();
+  for (const [k, v] of after) if (before.get(k) !== v) keys.add(k);
+  for (const k of before.keys()) if (!after.has(k)) keys.add(k);
+  return [...keys];
 }
 
 function readJsonBody(req: http.IncomingMessage, maxBytes = 64 * 1024): Promise<Record<string, unknown>> {
@@ -139,9 +158,63 @@ export function createBoardServer(options: BoardServerOptions): { server: http.S
   const readOnly = Boolean(options.readOnly);
   const platformName = options.platformName ?? "laoshi";
 
+  // O-U1: one timer for all open pages, running only while at least one listens.
+  const listeners = new Set<http.ServerResponse>();
+  let snapshot: Map<string, string> | null = null;
+  let liveTimer: NodeJS.Timeout | null = null;
+  let pingTimer: NodeJS.Timeout | null = null;
+  const takeSnapshot = () => new Map(options.handlers.list().map((i) => [i.key, entrySignature(i)]));
+  const broadcast = (event: string, data: unknown) => {
+    const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const res of listeners) res.write(chunk);
+  };
+  const tick = () => {
+    try {
+      const next = takeSnapshot();
+      const keys = snapshot ? changedKeys(snapshot, next) : [];
+      snapshot = next;
+      if (keys.length > 0) broadcast("change", { keys });
+    } catch {
+      // A requirement being written right now: the next tick sees it.
+    }
+  };
+  const stopLive = () => {
+    if (liveTimer) clearInterval(liveTimer);
+    if (pingTimer) clearInterval(pingTimer);
+    liveTimer = pingTimer = null;
+    snapshot = null;
+  };
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     try {
+      if (req.method === "GET" && url.pathname === "/api/events") {
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+        res.write("retry: 5000\nevent: ready\ndata: {}\n\n");
+        listeners.add(res);
+        if (!liveTimer) {
+          try {
+            snapshot = takeSnapshot();
+          } catch {
+            snapshot = null;
+          }
+          liveTimer = setInterval(tick, options.liveIntervalMs ?? 2_000);
+          liveTimer.unref?.();
+          pingTimer = setInterval(() => {
+            for (const r of listeners) r.write(": ping\n\n");
+          }, 20_000);
+          pingTimer.unref?.();
+        }
+        req.on("close", () => {
+          listeners.delete(res);
+          if (listeners.size === 0) stopLive();
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/overview") {
+        sendJson(res, 200, renderBoardOverview(options.handlers.list(), { platformName, readOnly }));
+        return;
+      }
       if (req.method === "GET" && url.pathname === "/") {
         const items = options.handlers.list();
         const prefix = proxyPrefixOf(req);
@@ -230,6 +303,22 @@ export function createBoardServer(options: BoardServerOptions): { server: http.S
           return;
         }
         sendJson(res, 200, options.handlers.acceptance(repo, feature));
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/evidence") {
+        // O-U4: a screenshot or log of the acceptance evidence. Only for a requirement in the list,
+        // and only files inside its feature directory.
+        const repo = url.searchParams.get("repo") ?? "";
+        const feature = url.searchParams.get("feature") ?? "";
+        const file = url.searchParams.get("path") ?? "";
+        const known = options.handlers.list().some((i) => (i.repo === repo || i.sourceRepo === repo) && i.featureDir === feature);
+        const found = known && options.handlers.evidence ? options.handlers.evidence(repo, feature, file) : null;
+        if (!found) {
+          sendJson(res, 404, { error: "没有这个证据文件" });
+          return;
+        }
+        res.writeHead(200, { "Content-Type": found.contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" });
+        res.end(found.data);
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/history") {
@@ -404,6 +493,11 @@ export function createBoardServer(options: BoardServerOptions): { server: http.S
     }
   });
 
+  server.on("close", () => {
+    for (const r of listeners) r.end();
+    listeners.clear();
+    stopLive();
+  });
   return { server, csrfToken };
 }
 
@@ -477,6 +571,7 @@ async function main(argv: string[]): Promise<number> {
       if (text) extra.push(text);
       return apiRun(action, repo, featureDir, extra);
     },
+    evidence: (repo, feature, file) => readEvidenceFile(path.join(repo, feature), file),
     acceptance: (repo, feature) => {
       const featureAbs = path.join(repo, feature);
       return {
@@ -550,6 +645,8 @@ async function main(argv: string[]): Promise<number> {
     },
   };
 
+  // O-S1: the board answers the same list many times a minute; keep `git worktree list` briefly.
+  setWorktreeCacheMs(3_000);
   const { server } = createBoardServer({ handlers, platformName, readOnly: args.readOnly });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

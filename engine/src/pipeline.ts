@@ -13,14 +13,16 @@ import {
   REQUIREMENT_TYPE_LABELS,
   resolveRelatedRepo,
   type ReviewPanelMember,
+  type ReviewPanelSettings,
 } from "./config.js";
-import { changedFiles, changedSince, checkApplies, headCommit, logName, matchesPath, runCheck, tail } from "./gate.js";
-import { buildAiExtensionPrompt, type ExtensionHook, runScriptExtension, selectExtensions } from "./extensions.js";
+import { changedFiles, changedLineCount, changedSince, checkApplies, headCommit, logName, matchesPath, runCheck, tail } from "./gate.js";
+import { type AiExtensionStep, buildAiExtensionPrompt, type ExtensionHook, type ExtensionStep, type HumanExtensionStep, runScriptExtension, type ScriptExtensionStep, selectExtensions, whenHolds } from "./extensions.js";
 import { activeJoint, ensureJointRepos, loadProjectChecks, type StepTarget, syncJointDocs } from "./joint.js";
 import { playbookSection, promptSections, stepTitle } from "./playbooks.js";
 import {
   approvalContinuePrompt,
   approvalMessage,
+  humanCheckMessage,
   approvalReminderMessage,
   autoResumePrompt,
   blockedMessage,
@@ -38,10 +40,11 @@ import {
 } from "./messages.js";
 import { KIT_ROOT, kitVersion } from "./locations.js";
 import { type AgentUsage, describeTotals, totals } from "./usage.js";
-import { dispatchNotifiers, type NotifierEventType, peopleOf } from "./notifiers.js";
+import { dispatchNotifiers, type NotifierEventType, peopleOf, requirementLink } from "./notifiers.js";
+import { requirementKey } from "./records.js";
 import { describeExternal, type IntegrationEvent, renderArgs, resolveCommand, type Runner, syncIntegration } from "./integrations.js";
 import { cardSlug, planAppendix, publishCard, readSource } from "./card.js";
-import { principlesSection, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
+import { forProfile, PROJECT_KNOWLEDGE_FILES, principlesSection, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
 import type { AgentRuntime, ManagedService, ServiceTarget, StepAgent, WaitOutcome } from "./runtime.js";
 import { type CheckOutcome, type GateRun, type JointRepo, type PhaseName, type PipelineState, type Recovery, type SecretScanRun, type RunPhases, type StepRecord, type StopKind, writeState } from "./state.js";
 import { type PanelStep, STEPS, type StepDef, type StepId, stepKey, validateResult, VERIFY_PHASE_STEPS } from "./steps.js";
@@ -112,6 +115,14 @@ class PhaseGate extends Error {
   constructor() {
     super("研发完成，待测试验证");
     this.name = "PhaseGate";
+  }
+}
+
+/** O-F2: a configured human check waits for a person's confirmation. */
+class HumanCheckNeeded extends Error {
+  constructor(readonly ext: HumanExtensionStep) {
+    super(`等待人工确认：${ext.title}`);
+    this.name = "HumanCheckNeeded";
   }
 }
 
@@ -466,7 +477,7 @@ function buildPrompt(
   const extra = projectAdditions(sources, extras.additionsFor ?? def.id);
   if (extra) parts.push(extra);
   parts.push(lines.join("\n"));
-  return `${parts.join("\n\n")}\n`;
+  return `${forProfile(parts.join("\n\n"), profile)}\n`;
 }
 
 /**
@@ -503,6 +514,7 @@ async function notifyExternal(ctx: PipelineContext, type: NotifierEventType, tex
       originAgentId: ctx.state.originSessionId,
       text,
       details,
+      links: { requirement: requirementLink(ctx.config.boardUrl ?? null, requirementKey(ctx.state.worktree?.sourceRepo ?? ctx.repo, ctx.featureDir)) },
       people: (() => {
         const source = readSource(ctx.repo, ctx.featureDir);
         return peopleOf(type, source?.author ?? null, source ? { system: source.system, id: source.id, url: source.url } : null, ctx.config.people);
@@ -1005,7 +1017,8 @@ async function runStepOnce(
   }
   ctx.log(leftover.agent ? `继续等待 ${key}（${def.title}）上一次的 agent ${leftover.agent.id}` : `开始 ${key}（${def.title}）`);
 
-  const stepProfile = extras.profile ?? phaseAgent(ctx, id) ?? ctx.config.agents[def.role];
+  // O-N2: a step's own agent (stepAgents) before the verify phase's and the role's.
+  const stepProfile = extras.profile ?? ctx.config.stepAgents?.[id] ?? phaseAgent(ctx, id) ?? ctx.config.agents[def.role];
   if (!leftover.agent) record.agent = agentName(stepProfile);
   try {
     const agent = leftover.agent ?? await ctx.runtime.startAgent({
@@ -1498,7 +1511,33 @@ async function checkQuota(ctx: PipelineContext): Promise<void> {
 
 function panelApplies(ctx: PipelineContext, step: PanelStep, round: number): boolean {
   const panel = ctx.config.reviewPanel;
-  return panel.enabled && round === 1 && panel.steps.includes(step) && panel.profiles.includes(ctx.state.profile);
+  if (!(panel.enabled && round === 1 && panel.steps.includes(step) && panel.profiles.includes(ctx.state.profile))) return false;
+  const risk = panelRisk(ctx, step);
+  if (risk.risky) ctx.log(`评审小组：${risk.why}，本轮由评审小组并行评审`);
+  else ctx.log(`评审小组：${risk.why}，这次由单个评审者评审`);
+  return risk.risky;
+}
+
+/** O-N3: whether this change is risky enough for the panel (reviewPanel.risk); always when not configured. */
+export function panelRiskOf(
+  risk: ReviewPanelSettings["risk"],
+  facts: { files: string[] | null; lines: number | null },
+): { risky: boolean; why: string } {
+  if (!risk) return { risky: true, why: "已开启" };
+  const reasons: string[] = [];
+  const hit = risk.paths && facts.files ? facts.files.find((f) => risk.paths!.some((p) => matchesPath(f, p))) : undefined;
+  if (hit) reasons.push(`改动涉及高风险路径（${hit}）`);
+  if (risk.minChangedLines && facts.lines !== null && facts.lines >= risk.minChangedLines) reasons.push(`改动 ${facts.lines} 行，超过 ${risk.minChangedLines} 行`);
+  if (reasons.length > 0) return { risky: true, why: reasons.join("；") };
+  return { risky: false, why: `改动不涉及配置的高风险路径${risk.minChangedLines ? `，也不到 ${risk.minChangedLines} 行` : ""}` };
+}
+
+function panelRisk(ctx: PipelineContext, step: PanelStep): { risky: boolean; why: string } {
+  const risk = ctx.config.reviewPanel.risk;
+  if (!risk) return { risky: true, why: "已开启" };
+  const files = step === "design_review" ? currentPlan(ctx).files : changedOutsideFeature(ctx);
+  const lines = step === "code_review" ? changedLineCount(ctx.repo, codeBaseCommit(ctx), `${ctx.featureDir}/`) : null;
+  return panelRiskOf(risk, { files, lines });
 }
 
 const PANEL_OUTPUT: Record<PanelStep, string> = { design_review: "design-review.md", code_review: "code-review.md" };
@@ -1643,6 +1682,7 @@ function proposalsSection(files: string[], total: number): string {
     "2. 选择一份为基础，或者把各份中更好的部分合并起来。不要为了合并而合并，取舍要有理由。",
     "3. 在 `design.md` 中增加\"方案比较\"一节：一张表列出各提案的思路、优点、风险、改动范围，写明最后的选择和理由，以及放弃了什么。",
     "4. 会影响需求方能看到的行为、成本或时间的取舍，在 `decisions.tsv` 中记一行，`needs_human` 为 `yes`。",
+    "5. 把各份提案的**一致程度**当作证据：各份在\"要做成什么样\"上一致、只在\"怎么做\"上不同，说明需求是清楚的；各份对需求本身的理解不同（例如对某条 AC 的范围、某个边界情况的处理各执一词），说明 spec 在这里没说清楚。后一种不要自己挑一个，写进 `design.md` 的\"阻塞问题\"（会改变需求方能看到的结果时）或\"假设\"，并在\"方案比较\"一节写明是哪几份在哪一点上分歧。",
   ].join("\n");
 }
 
@@ -2017,7 +2057,7 @@ function scopeLines(ctx: PipelineContext): string[] {
   if (planned.length === 0) return [];
   const changed = changedOutsideFeature(ctx);
   if (changed === null) return [];
-  const extra = changed.filter((f) => !planned.some((p) => matchesPath(f, p)));
+  const extra = changed.filter((f) => !planned.some((p) => matchesPath(f, p)) && !PROJECT_KNOWLEDGE_FILES.includes(f));
   if (extra.length === 0) return [`范围检查（流水线比对）：改动的 ${changed.length} 个文件都在方案列出的范围内`];
   const shown = extra.slice(0, 30).join("、");
   return [`范围检查（流水线比对）：共改动 ${changed.length} 个文件，其中 ${extra.length} 个不在方案列出的范围内：${shown}${extra.length > 30 ? " 等" : ""}`];
@@ -2112,111 +2152,266 @@ function acceptanceLines(ctx: PipelineContext, target?: StepTarget): string[] {
   return lines;
 }
 
-/** Controlled flow extensions (M3): runs configured AI/script steps attached after a fixed core stage. */
+/** Controlled flow extensions (M3): runs configured steps attached after a fixed core stage. */
 async function runExtensionsAfter(ctx: PipelineContext, hook: ExtensionHook): Promise<void> {
+  await runExtensions(ctx, "after", hook);
+}
+
+/** O-F4: extensions attached before a fixed core stage. */
+async function runExtensionsBefore(ctx: PipelineContext, hook: ExtensionHook): Promise<void> {
+  await runExtensions(ctx, "before", hook);
+}
+
+/** O-F3: the facts `when` is checked against: changed files once there is code, else the planned ones. */
+function whenFacts(ctx: PipelineContext): { files: string[] | null; uiChange: boolean | null } {
+  const plan = currentPlan(ctx);
+  const implemented = Object.keys(ctx.state.results).some((k) => /^implement(?:-s\d+)?(?:@|$)/.test(k));
+  return { files: implemented ? changedOutsideFeature(ctx) : plan.files, uiChange: plan.uiChange };
+}
+
+async function runExtensions(ctx: PipelineContext, position: "before" | "after", hook: ExtensionHook): Promise<void> {
   const steps = selectExtensions(ctx.config.extensions ?? [], {
-    after: hook,
+    ...(position === "before" ? { before: hook } : { after: hook }),
     profile: ctx.state.profile,
     type: ctx.state.type,
   });
+  const where = `触发点：${hook} ${position === "before" ? "之前" : "之后"}`;
   for (const ext of steps) {
     const key = `ext:${ext.id}`;
     if (ctx.state.results[key]) continue;
+    const cond = whenHolds(ext.when, whenFacts(ctx));
+    if (!cond.holds) {
+      ctx.log(`跳过扩展「${ext.title}」（${ext.id}）：不满足执行条件（${cond.why}）`);
+      ctx.state.results[key] = { title: ext.title, kind: ext.kind, hook, position, skipped: true, reason: cond.why };
+      save(ctx);
+      continue;
+    }
+    if (ext.kind === "human") {
+      humanCheck(ctx, ext, key, hook, position);
+      continue;
+    }
+    if (ext.review) {
+      await runCheckExtension(ctx, ext, key, hook, position);
+      continue;
+    }
     if (ext.kind === "script") {
-      ctx.log(`执行脚本扩展「${ext.title}」（${ext.id}，触发点：${hook} 之后）`);
+      ctx.log(`执行脚本扩展「${ext.title}」（${ext.id}，${where}）`);
       const res = runScriptExtension(ext, { repo: ctx.repo, featureDir: ctx.featureDir });
       ctx.state.results[key] = {
+        title: ext.title,
         kind: "script",
         hook,
+        position,
         ok: res.ok,
         exitCode: res.exitCode,
         logFile: path.relative(ctx.repo, res.logFile),
       };
       save(ctx);
       if (!res.ok) {
-        const msg = `脚本执行失败（退出码 ${res.exitCode ?? "未知"}），日志见 ${res.logFile}`;
-        if (ext.onFailure === "warn") {
-          emitAudit(ctx, {
-            category: "deviation",
-            code: "extension_skipped_or_failed",
-            severity: "warn",
-            actor: "pipeline",
-            reason: `脚本扩展「${ext.title}」执行失败但按 onFailure=warn 继续（退出码 ${res.exitCode ?? "未知"}）`,
-            details: { extensionId: ext.id, kind: "script", after: hook, exitCode: res.exitCode },
-          });
-          ctx.log(`⚠ 扩展「${ext.title}」${msg}，按 onFailure=warn 继续`);
-        } else {
-          throw new StepFailure(`扩展：${ext.title}`, msg);
-        }
+        extensionFailed(ctx, ext, hook, `脚本执行失败（退出码 ${res.exitCode ?? "未知"}），日志见 ${res.logFile}`, { exitCode: res.exitCode });
       } else {
         ctx.log(`完成脚本扩展「${ext.title}」（${ext.id}）`);
       }
       continue;
     }
 
-    ctx.log(`执行 AI 扩展「${ext.title}」（${ext.id}，触发点：${hook} 之后）`);
-    const role = ext.role ?? "builder";
-    const profile = ctx.config.agents[role];
-    const prompt = buildAiExtensionPrompt(ext, { repo: ctx.repo, featureDir: ctx.featureDir });
-    const title = `${featureName(ctx.featureDir)} · 扩展：${ext.title}`;
-    const agent = await ctx.runtime.startAgent({
-      role,
-      title,
-      prompt,
-      cwd: ctx.repo,
-      labels: {
-        "requirement-pipeline": featureName(ctx.featureDir),
-        "pipeline-step": key,
-      },
-      parentAgentId: ctx.config.attachToOriginChat ? ctx.state.originSessionId : null,
-      profile,
-      workspaceId: ctx.state.worktree?.workspaceRef ?? null,
-    });
-    const deadline = Date.now() + (ext.timeoutMinutes ?? 30) * 60_000;
-    let outcome: WaitOutcome = { status: "timeout", error: null, lastMessage: null, pendingPermissions: [] };
-    try {
-      while (Date.now() < deadline) {
-        const chunk = Math.min(ctx.config.waitChunkSeconds * 1000, Math.max(1000, deadline - Date.now()));
-        outcome = await agent.wait(chunk);
-        if (outcome.status !== "timeout") break;
-      }
-    } finally {
-      if (ctx.config.archiveStepAgents) {
-        await agent.archive().catch((err: Error) => ctx.log(`归档扩展 agent 失败：${err.message}`));
-      }
-    }
+    ctx.log(`执行 AI 扩展「${ext.title}」（${ext.id}，${where}）`);
+    const outcome = await runExtensionAgent(ctx, ext, key, buildAiExtensionPrompt(ext, { repo: ctx.repo, featureDir: ctx.featureDir }));
     ctx.state.results[key] = {
+      title: ext.title,
       kind: "ai",
       hook,
+      position,
       status: outcome.status,
       message: outcome.lastMessage ? outcome.lastMessage.slice(0, 500) : null,
     };
     save(ctx);
     if (outcome.status !== "idle") {
       const reason = outcome.error ?? (outcome.status === "timeout" ? "执行超时" : `状态为 ${outcome.status}`);
-      if (ext.onFailure === "warn") {
-        emitAudit(ctx, {
-          category: "deviation",
-          code: "extension_skipped_or_failed",
-          severity: "warn",
-          actor: "pipeline",
-          reason: `AI 扩展「${ext.title}」未成功但按 onFailure=warn 继续（${reason}）`,
-          details: { extensionId: ext.id, kind: "ai", after: hook, status: outcome.status },
-        });
-        ctx.log(`⚠ AI 扩展「${ext.title}」未成功（${reason}），按 onFailure=warn 继续`);
-      } else {
-        throw new StepFailure(`扩展：${ext.title}`, reason);
-      }
+      extensionFailed(ctx, ext, hook, reason, { status: outcome.status });
     } else {
       ctx.log(`完成 AI 扩展「${ext.title}」（${ext.id}）`);
     }
   }
 }
 
+/** An extension did not succeed: onFailure "warn" records a deviation and goes on, "fail" stops the run. */
+function extensionFailed(ctx: PipelineContext, ext: ExtensionStep, hook: ExtensionHook, reason: string, details: Record<string, unknown>): void {
+  if (ext.onFailure === "warn") {
+    emitAudit(ctx, {
+      category: "deviation",
+      code: "extension_skipped_or_failed",
+      severity: "warn",
+      actor: "pipeline",
+      reason: `${ext.kind === "script" ? "脚本" : "AI"}扩展「${ext.title}」未成功但按 onFailure=warn 继续（${reason}）`,
+      details: { extensionId: ext.id, kind: ext.kind, after: hook, ...details },
+    });
+    ctx.log(`⚠ 扩展「${ext.title}」未成功（${reason}），按 onFailure=warn 继续`);
+    return;
+  }
+  throw new StepFailure(`扩展：${ext.title}`, reason);
+}
+
+/** Starts an extension's agent and waits for it (up to its timeout). */
+async function runExtensionAgent(ctx: PipelineContext, ext: AiExtensionStep, key: string, prompt: string): Promise<WaitOutcome> {
+  const role = ext.role ?? "builder";
+  const agent = await ctx.runtime.startAgent({
+    role,
+    title: `${featureName(ctx.featureDir)} · 扩展：${ext.title}`,
+    prompt,
+    cwd: ctx.repo,
+    labels: {
+      "requirement-pipeline": featureName(ctx.featureDir),
+      "pipeline-step": key,
+    },
+    parentAgentId: ctx.config.attachToOriginChat ? ctx.state.originSessionId : null,
+    profile: ctx.config.agents[role],
+    workspaceId: ctx.state.worktree?.workspaceRef ?? null,
+  });
+  const deadline = Date.now() + (ext.timeoutMinutes ?? 30) * 60_000;
+  let outcome: WaitOutcome = { status: "timeout", error: null, lastMessage: null, pendingPermissions: [] };
+  try {
+    while (Date.now() < deadline) {
+      const chunk = Math.min(ctx.config.waitChunkSeconds * 1000, Math.max(1000, deadline - Date.now()));
+      outcome = await agent.wait(chunk);
+      if (outcome.status !== "timeout") break;
+    }
+  } finally {
+    if (ctx.config.archiveStepAgents) {
+      await agent.archive().catch((err: Error) => ctx.log(`归档扩展 agent 失败：${err.message}`));
+    }
+  }
+  return outcome;
+}
+
+interface CheckFinding {
+  title: string;
+  file?: string;
+  line?: number;
+  suggestion?: string;
+}
+
+/** One run of a check extension: its verdict and problems, or null when the check itself did not work. */
+async function runCheckOnce(
+  ctx: PipelineContext,
+  ext: AiExtensionStep | ScriptExtensionStep,
+  key: string,
+  round: number,
+): Promise<{ verdict: "pass" | "changes_required"; findings: CheckFinding[]; logFile?: string } | { error: string }> {
+  if (ext.kind === "script") {
+    const res = runScriptExtension(ext, { repo: ctx.repo, featureDir: ctx.featureDir });
+    const logFile = path.relative(ctx.repo, res.logFile);
+    if (res.ok) return { verdict: "pass", findings: [], logFile };
+    if (res.exitCode === null) return { error: `脚本没有正常结束（超时或无法启动），日志见 ${logFile}` };
+    const tail = res.output.split("\n").slice(-40).join("\n");
+    return { verdict: "changes_required", findings: [{ title: `「${ext.title}」没有通过（退出码 ${res.exitCode}）`, suggestion: tail }], logFile };
+  }
+  const resultFile = path.join(ctx.featureDir, ".pipeline", "extensions", `${ext.id}-r${round}.json`).split(path.sep).join("/");
+  fs.mkdirSync(path.dirname(path.join(ctx.repo, resultFile)), { recursive: true });
+  fs.rmSync(path.join(ctx.repo, resultFile), { force: true });
+  const outcome = await runExtensionAgent(ctx, ext, `${key}-r${round}`, buildAiExtensionPrompt(ext, { repo: ctx.repo, featureDir: ctx.featureDir, resultFile, round }));
+  if (outcome.status !== "idle") return { error: outcome.error ?? (outcome.status === "timeout" ? "执行超时" : `状态为 ${outcome.status}`) };
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(ctx.repo, resultFile), "utf8")) as { verdict?: unknown; findings?: unknown };
+    if (raw.verdict !== "pass" && raw.verdict !== "changes_required") return { error: `结果文件 ${resultFile} 的 verdict 不是 pass 或 changes_required` };
+    const findings = (Array.isArray(raw.findings) ? raw.findings : [])
+      .filter((f): f is Record<string, unknown> => typeof f === "object" && f !== null && typeof (f as { title?: unknown }).title === "string")
+      .map((f) => ({
+        title: String(f.title),
+        ...(typeof f.file === "string" ? { file: f.file } : {}),
+        ...(typeof f.line === "number" ? { line: f.line } : {}),
+        ...(typeof f.suggestion === "string" ? { suggestion: f.suggestion } : {}),
+      }));
+    if (raw.verdict === "changes_required" && findings.length === 0) return { error: `结果文件 ${resultFile} 为 changes_required 但没有列出问题` };
+    return { verdict: raw.verdict, findings, logFile: resultFile };
+  } catch {
+    return { error: `没有写出有效的结果文件 ${resultFile}` };
+  }
+}
+
+/** The fix step's instructions for a check's problems. */
+function checkFindingsSection(ext: ExtensionStep, findings: CheckFinding[], logFile: string | undefined): string {
+  return [
+    `# 本轮修复的对象：扩展检查「${ext.title}」发现的问题`,
+    "",
+    "这一轮不是处理代码评审意见，而是修复项目配置的扩展检查发现的问题。上文关于 code-review.md 的要求在这一轮不适用：",
+    "- 逐条修复下面的问题（问题不成立的，写明依据并记入 `decisions.tsv`，`kind` 为 `驳回意见`）；",
+    `- 处理记录追加在 \`implementation.md\` 末尾的"扩展检查「${ext.title}」修复"一节，不改 code-review.md；`,
+    "- 修复后流水线会再运行一次这项检查。",
+    ...(logFile ? ["", `检查的完整输出：\`${logFile}\``] : []),
+    "",
+    ...findings.map((f, i) => `${i + 1}. ${f.title}${f.file ? `（${f.file}${f.line ? `:${f.line}` : ""}）` : ""}${f.suggestion ? `\n   ${f.suggestion.split("\n").join("\n   ")}` : ""}`),
+  ].join("\n");
+}
+
+/** O-F1: a check extension: run it; problems go to a fix step, then it runs again, up to maxRounds fixes. */
+async function runCheckExtension(ctx: PipelineContext, ext: AiExtensionStep | ScriptExtensionStep, key: string, hook: ExtensionHook, position: "before" | "after"): Promise<void> {
+  const max = ext.maxRounds ?? 2;
+  for (let r = 1; r <= max + 1; r++) {
+    const roundKey = `${key}-r${r}`;
+    let res = ctx.state.results[roundKey] as { verdict?: string; findings?: CheckFinding[]; logFile?: string; error?: string } | undefined;
+    if (!res) {
+      ctx.log(`执行扩展检查「${ext.title}」（${ext.id}，第 ${r} 次）`);
+      res = await runCheckOnce(ctx, ext, key, r);
+      ctx.state.results[roundKey] = { ...res };
+      save(ctx);
+    }
+    if (res.error) {
+      ctx.state.results[key] = { title: ext.title, kind: ext.kind, hook, position, review: true, error: res.error };
+      save(ctx);
+      extensionFailed(ctx, ext, hook, res.error, { review: true });
+      return;
+    }
+    if (res.verdict === "pass") {
+      ctx.state.results[key] = { title: ext.title, kind: ext.kind, hook, position, review: true, verdict: "pass", rounds: r };
+      save(ctx);
+      ctx.log(`扩展检查「${ext.title}」通过${r > 1 ? `（修复 ${r - 1} 轮后）` : ""}`);
+      return;
+    }
+    if (r > max) break;
+    ctx.log(`扩展检查「${ext.title}」发现 ${res.findings?.length ?? 0} 个问题，开始修复（第 ${r} 轮，最多 ${max} 轮）`);
+    await runStep(ctx, "review_fix", r, max, {
+      // A file name (the result file): no ":" (Windows).
+      key: `ext-${ext.id}-fix-r${r}`,
+      title: `扩展检查修复：${ext.title} 第${r}轮`,
+      contextLines: [`本轮修复：扩展检查「${ext.title}」（${ext.id}）发现的 ${res.findings?.length ?? 0} 个问题，见下文`],
+      sections: [checkFindingsSection(ext, res.findings ?? [], res.logFile)],
+      gate: true,
+    });
+  }
+  ctx.state.results[key] = { title: ext.title, kind: ext.kind, hook, position, review: true, verdict: "changes_required", rounds: max + 1 };
+  save(ctx);
+  extensionFailed(ctx, ext, hook, `修复 ${max} 轮后检查仍未通过`, { review: true });
+}
+
+/** O-F2: the run stops until a person confirms (req approve); the next run goes on from here. */
+function humanCheck(ctx: PipelineContext, ext: HumanExtensionStep, key: string, hook: ExtensionHook, position: "before" | "after"): void {
+  const check = ctx.state.humanCheck;
+  if (check?.id === ext.id && check.status === "approved") {
+    ctx.state.results[key] = { title: ext.title, kind: "human", hook, position, approved: true, at: check.at };
+    ctx.state.humanCheck = null;
+    save(ctx);
+    ctx.log(`人工确认「${ext.title}」已通过`);
+    return;
+  }
+  ctx.state.humanCheck = {
+    id: ext.id,
+    title: ext.title,
+    attempt: ctx.state.attempt,
+    status: "waiting",
+    at: new Date().toISOString(),
+    ...(ext.who ? { who: ext.who } : {}),
+    ...(ext.instructions ? { instructions: ext.instructions } : {}),
+  };
+  save(ctx);
+  throw new HumanCheckNeeded(ext);
+}
+
 /** Assessment: read-only research → assessment.md → independent review ⇄ revise. */
 async function assessmentPhase(ctx: PipelineContext): Promise<void> {
   const rounds = ctx.config.profiles[ctx.state.profile].rounds;
   recordCodeBase(ctx);
+  await runExtensionsBefore(ctx, "design");
   await runStep(ctx, "design");
   await runExtensionsAfter(ctx, "design");
   for (let r = 1; r <= rounds.designReview; r++) {
@@ -2272,6 +2467,7 @@ async function developPhase(ctx: PipelineContext): Promise<Record<string, unknow
     await gateBaseline(ctx, t);
   }
 
+  await runExtensionsBefore(ctx, "design");
   let designExtras: StepExtras = {};
   if (proposalsApply(ctx) && !ctx.state.results.design) {
     const files = await runProposals(ctx);
@@ -2328,6 +2524,7 @@ async function developPhase(ctx: PipelineContext): Promise<Record<string, unknow
       });
     }
   };
+  await runExtensionsBefore(ctx, "implement");
   // Joint requirement: every repository is implemented at the same time, against the contract.
   await allOrFirstError([implementHere(), ...joint.map((t) => runStep(ctx, "implement", null, null, { gate: true, target: t }))]);
   await runExtensionsAfter(ctx, "implement");
@@ -2340,8 +2537,10 @@ async function developPhase(ctx: PipelineContext): Promise<Record<string, unknow
       await runStep(ctx, "review_fix", r, rounds.codeReview, { gate: true, target });
     }
   };
+  await runExtensionsBefore(ctx, "code_review");
   await allOrFirstError([reviewLoop(), ...joint.map((t) => reviewLoop(t))]);
   await runExtensionsAfter(ctx, "code_review");
+  await runExtensionsBefore(ctx, "handoff");
   await runStep(ctx, "handoff", null, null, { contextLines: jointLines(ctx) });
   await runExtensionsAfter(ctx, "handoff");
   return design;
@@ -2392,6 +2591,7 @@ async function verifyPhase(ctx: PipelineContext, design: Record<string, unknown>
 
   const joint = jointTargets(ctx);
   const jointContext = joint.length > 0 ? { contextLines: jointLines(ctx) } : {};
+  await runExtensionsBefore(ctx, "verify");
   const verification = await runStep(ctx, "verify", null, null, jointContext);
   if (verification.result !== "defects_found") {
     await runExtensionsAfter(ctx, "verify");
@@ -2536,6 +2736,7 @@ async function flow(ctx: PipelineContext): Promise<Record<string, unknown>> {
     await assessmentPhase(ctx);
     const changed = changedOutsideFeature(ctx) ?? [];
     if (changed.length > 0) ctx.log(`评估期间功能目录之外有文件被改动：${changed.join("、")}`);
+    await runExtensionsBefore(ctx, "report");
     const report = await runStep(ctx, "report", null, null, {
       contextLines: [
         ...usageLines(ctx),
@@ -2553,6 +2754,7 @@ async function flow(ctx: PipelineContext): Promise<Record<string, unknown>> {
     if (phaseOf(ctx) !== "verify") {
       if (phases.mode === "develop-only") {
         await stopManagedServices(ctx);
+        await runExtensionsBefore(ctx, "report");
         const report = await runStep(ctx, "report", null, null, {
           contextLines: [...reportLines(ctx), "只做研发：本次不做测试验证，完成报告按本步骤说明中“只做研发时”一节写成研发报告"],
         });
@@ -2575,6 +2777,7 @@ async function flow(ctx: PipelineContext): Promise<Record<string, unknown>> {
     await handBack(ctx);
   }
   await stopManagedServices(ctx);
+  await runExtensionsBefore(ctx, "report");
   const report = await runStep(ctx, "report", null, null, { contextLines: reportLines(ctx) });
   await runExtensionsAfter(ctx, "report");
   return report;
@@ -2654,6 +2857,31 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineOutcome
         handbacks: ctx.state.handbacks ?? 0,
       });
       return "phase_done";
+    }
+    if (error instanceof HumanCheckNeeded) {
+      const ext = error.ext;
+      ctx.state.status = "waiting_for_approval";
+      ctx.state.stopReason = `等待人工确认「${ext.title}」${ext.who ? `（${ext.who}）` : ""}${ext.instructions ? `：${ext.instructions}` : ""}`;
+      ctx.state.stopKind = "approval";
+      save(ctx);
+      const reminderHours = await scheduleReminder(ctx, "approval");
+      await notifyOrigin(
+        ctx,
+        humanCheckMessage({
+          featureDir: shownFeatureDir(ctx),
+          title: ext.title,
+          who: ext.who ?? null,
+          instructions: ext.instructions ?? null,
+          approveCommand: approveCommandOf(ctx),
+          reminderHours,
+        }),
+      );
+      await notifyExternal(ctx, "approval", `需求在等待人工确认「${ext.title}」${ext.who ? `（${ext.who}）` : ""}：${ctx.featureDir}`, {
+        check: ext.id,
+        approveCommand: approveCommandOf(ctx),
+        resumeCommand: ctx.resumeCommand,
+      });
+      return "waiting_for_approval";
     }
     if (error instanceof ApprovalNeeded) {
       ctx.state.status = "waiting_for_approval";

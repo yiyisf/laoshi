@@ -60,6 +60,7 @@ export const READABLE_FILES = [
   "alignment.md",
   "spec-review.md",
   "changes.md",
+  "context-pack.md",
   "decisions.tsv",
   "design.md",
   "design-review.md",
@@ -112,6 +113,23 @@ function currentSteps(state: PipelineState | null) {
   return state.history.filter((h) => h.outcome === "running").map((h) => ({ key: h.key, title: stepName(h, state), agentId: h.agentId }));
 }
 
+/**
+ * O-U2: one plain-language line about what is happening right now, for people who do not read
+ * logs: the running step with its round and how long it has run, and what finished just before.
+ * Null when the pipeline is not running.
+ */
+export function nowTextOf(state: PipelineState | null, now = Date.now()): string | null {
+  if (!state || state.status !== "running" || !engineAlive(state)) return null;
+  const running = state.history.filter((h) => h.outcome === "running");
+  const minutes = (iso: string) => Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  const last = [...state.history].reverse().find((h) => h.outcome === "completed");
+  const before = last ? `；上一步「${stepName(last, state)}」${resultText(last) ? `：${resultText(last)}` : "已完成"}` : "";
+  if (running.length === 0) return `正在准备下一步${before}`;
+  const parts = running.slice(0, 3).map((h) => `「${stepName(h, state)}」（已进行 ${minutes(h.startedAt)} 分钟）`);
+  const permission = state.waitingPermission ? `，在等待权限批准` : "";
+  return `正在进行${parts.join("、")}${running.length > 3 ? ` 等 ${running.length} 个步骤` : ""}${permission}${before}`;
+}
+
 export interface ListItem {
   /** 1.13: the requirement has an interface prototype (the review page can show it). */
   hasPrototype?: boolean;
@@ -140,6 +158,8 @@ export interface ListItem {
   phase: string | null;
   attention: Attention;
   current: Array<{ key: string; title: string; agentId: string }>;
+  /** O-U2: what is happening right now, in words; null when not running. */
+  nowText?: string | null;
   updatedAt: string;
   usage: ReturnType<typeof usageOf>;
   /** False when the index still lists a requirement whose directory is gone. */
@@ -229,6 +249,7 @@ function item(repo: string, branch: string | null, featureDir: string, extra: { 
     phase: state?.phase ?? null,
     attention: attentionOf(state) ?? (notStarted ? "not_started" : null),
     current: currentSteps(state),
+    nowText: nowTextOf(state),
     updatedAt: summary.updatedAt,
     usage: usageOf(state),
     present: true,
@@ -412,6 +433,8 @@ export function apiStatus(repoArg: string, feature: string) {
         }
       : null,
     steps: state ? state.history.map((h) => stepJson(h, state)) : [],
+    // O-F5: configured flow extensions that ran, were skipped, or are waiting for a person.
+    extensions: extensionsOf(state),
     // 1.13: what to expect, from this machine's completed requirements of the same profile.
     estimate: estimateOf(state),
     // 1.14: the person's code review (plugin's code review page).
@@ -420,6 +443,35 @@ export function apiStatus(repoArg: string, feature: string) {
     external: Object.entries(state?.external ?? {}).map(([name, r]) => ({ name, id: r.id, url: r.url, status: r.status, syncedAt: r.syncedAt, pending: r.pending.length, lastError: r.pending.at(-1)?.error ?? null })),
     joint: (state?.joint ?? []).map((j) => ({ name: j.name, slug: j.slug, repo: j.repo, sourceRepo: j.sourceRepo, branch: j.branch, workspaceId: j.workspaceRef, gate: j.gate ?? null })),
   };
+}
+
+/** O-F5: the run's flow extensions, in the order they ran, plus a human check still waiting. */
+function extensionsOf(state: PipelineState | null) {
+  if (!state) return [];
+  const out = Object.entries(state.results)
+    .filter(([k, r]) => k.startsWith("ext:") && typeof (r as { hook?: unknown }).hook === "string")
+    .map(([k, raw]) => {
+      const r = raw as { title?: string; kind?: string; hook: string; position?: string; skipped?: boolean; reason?: string; ok?: boolean; status?: string; verdict?: string; rounds?: number; approved?: boolean; error?: string };
+      const outcome = r.skipped
+        ? "skipped"
+        : r.approved
+          ? "approved"
+          : r.verdict === "pass" || r.ok === true || r.status === "idle"
+            ? "passed"
+            : "failed";
+      return {
+        id: k.slice(4),
+        title: r.title ?? k.slice(4),
+        kind: r.kind ?? null,
+        position: r.position ?? "after",
+        hook: r.hook,
+        outcome,
+        detail: r.skipped ? (r.reason ?? null) : r.verdict && r.rounds ? `检查 ${r.rounds} 次` : (r.error ?? null),
+      };
+    });
+  const waiting = state.humanCheck?.status === "waiting" ? state.humanCheck : null;
+  if (waiting) out.push({ id: waiting.id, title: waiting.title, kind: "human", position: "", hook: "", outcome: "waiting", detail: [waiting.who, waiting.instructions].filter(Boolean).join("：") || null });
+  return out;
 }
 
 function humanReviewOf(repo: string, featureDir: string) {
@@ -675,11 +727,28 @@ export function apiMain(argvIn: string[], cwd = process.cwd()): unknown {
       });
     }
     default:
-      throw new ApiError("bad_arguments", `没有 "${command ?? ""}" 这个 api 命令。可用：version、list、status、history、file、stats、governance、index、run、models、set-agents、config、review-url`);
+      throw new ApiError("bad_arguments", `没有 "${command ?? ""}" 这个 api 命令。可用：version、list、status、history、file、stats、governance、index、run、models、set-agents、config、review-url、serve`);
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename) && process.argv[2] === "serve") {
+  // O-S1: answer many calls from one process (platform plugins).
+  const { serve } = await import("./api-serve.js");
+  await serve({
+    input: process.stdin,
+    output: process.stdout,
+    apiMain,
+    codeOf: (error) => (error instanceof ApiError ? error.code : "failed"),
+    schema: API_SCHEMA,
+    idleMs: Number(process.env.LAOSHI_API_SERVE_IDLE_MS) || undefined,
+  });
+  process.exit(0);
+} else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename) && process.argv[2] === "mcp") {
+  // O-N4: laoshi as an MCP server over stdio.
+  const { serveMcp } = await import("./mcp.js");
+  await serveMcp(process.stdin, process.stdout, apiMain, { readOnly: process.argv.includes("--read-only") });
+  process.exit(0);
+} else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   let code = 0;
   let out: Record<string, unknown>;
   try {

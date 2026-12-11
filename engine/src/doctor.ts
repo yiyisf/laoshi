@@ -12,11 +12,13 @@ import { parseArgs } from "node:util";
 import { ConfigError, loadConfig, type PipelineConfig, PROJECT_CONFIG_FILE, projectConfigPath, resolveRelatedRepo } from "./config.js";
 import { validateExtensions } from "./extensions.js";
 import { evaluateConfigPolicy } from "./governance.js";
-import { gitInfo } from "./git.js";
+import { gitInfo, teamConfigHistory } from "./git.js";
 import { discoverSiblingRepos, MAX_JOINT } from "./joint.js";
 import { codebaseOf, userOf } from "./identity.js";
-import { defaultConfigPath, homeOf, KIT_ROOT, kitPackageName, kitVersion } from "./locations.js";
+import { defaultConfigPath, homeOf, KIT_ROOT, kitPackageName, kitVersion, localPromptsDir, PROMPTS_DIR } from "./locations.js";
+import { overrideFindings } from "./prompt-overrides.js";
 import { PROJECT_DIR } from "./prompts.js";
+import { pendingVerifySuggestions } from "./verify-suggestions.js";
 import { readProjectServices, SERVICES_FILE } from "./builtin/project-services.js";
 import { CAPABILITIES, type CapabilityName, type DoctorTools, type PlatformAdapter, SOURCE_LABELS, sourceOf } from "./platform.js";
 import { adapterForFile, describeProfile, originFromEnv, userFromEnv, wordsFor } from "./runtime-loader.js";
@@ -107,6 +109,14 @@ function configuration(configPath: string, repo: string | null): PipelineConfig 
     const loaded = loadConfig(configPath, repo ?? undefined);
     report("ok", `配置：${loaded.sources.join(" → ")}`);
     for (const note of loaded.notes) report("warn", note);
+    // O-G3: the team config (with the organization's policy) is best kept in a git repository:
+    // who changed which rule, and when, is then in its history.
+    if (loaded.config.teamConfig) {
+      const team = teamConfigHistory(path.resolve(path.dirname(configPath), loaded.config.teamConfig));
+      if (team.state === "untracked") report("warn", `团队配置 ${team.file} 不在 git 仓库中（或没有提交），组织策略的修改无法追溯`, "把团队配置放进一个团队共用的 git 仓库，改动经过评审后合入");
+      else if (team.state === "modified") report("warn", `团队配置 ${team.file} 有没有提交的修改，和团队仓库中的版本不一致`, "提交并经过评审，或者撤销本地修改");
+      else report("ok", `团队配置：${team.file}（git 中最后一次修改：${team.last}）`);
+    }
     if (loaded.ignored.length > 0) {
       report("warn", `${loaded.ignored.join("、")} 只能在本机配置中设置，已被忽略`, "从团队或项目配置中删除这些字段");
     }
@@ -141,8 +151,8 @@ function configuration(configPath: string, repo: string | null): PipelineConfig 
     }
     const extensions = loaded.config.extensions;
     if (extensions.length > 0) {
-      const summary = extensions.map((e) => `${e.id}(${e.kind}@${e.after})`).join("、");
-      report("ok", `受控流程扩展：${extensions.length} 项（${summary}）`);
+      const summary = extensions.map((e) => `${e.id}(${e.kind}@${e.before ? `before ${e.before}` : e.after}${e.kind !== "human" && e.review ? "，检查" : e.kind === "human" ? "，人工确认" : ""}${e.when ? "，有条件" : ""})`).join("、");
+      report("ok", `受控流程扩展：${extensions.length} 项（${summary}）；预览实际流程：laoshi flow show`);
       if (repo) {
         const check = validateExtensions(extensions, repo);
         for (const err of check.errors) report("warn", `流程扩展检查：${err}`, `检查 ${path.basename(projectConfigPath(repo))} 或本机配置中的 extensions`);
@@ -284,6 +294,16 @@ function verifyInstructions(repo: string, isRepo: boolean): void {
   } else {
     report("ok", `验证方法：${rel}`);
   }
+  // O-B8: what the pipeline found out about verifying this project since verify.md last changed.
+  const pending = pendingVerifySuggestions(repo);
+  if (pending.length > 0) {
+    const names = [...new Set(pending.map((p) => p.feature))];
+    report(
+      "warn",
+      `有 ${names.length} 个需求在验证时发现验证方法需要补充或修改（${names.slice(0, 5).join("、")}${names.length > 5 ? " 等" : ""}），这些建议还没有写进 ${rel}`,
+      `运行 /laoshi-setup（它会读这些建议）或 /laoshi-retro，确认后更新 ${rel}`,
+    );
+  }
 }
 
 interface RawState {
@@ -418,6 +438,14 @@ function capabilities(adapter: PlatformAdapter): void {
   }
 }
 
+/** O-P1: this machine's prompt overrides, and whether the shipped prompts changed under them. */
+function promptOverrides(): void {
+  const findings = overrideFindings(PROMPTS_DIR, localPromptsDir());
+  if (findings.length === 0) return;
+  section("本机提示词覆盖（prompts.local）");
+  for (const f of findings) report(f.level, f.text, f.fix);
+}
+
 async function main(): Promise<number> {
   const { values } = parseArgs({
     args: process.argv.slice(2),
@@ -441,6 +469,7 @@ async function main(): Promise<number> {
   else if (adapter.doctorPlatform) await adapter.doctorPlatform({ config, configPath, tools: { report, info } });
   else console.log("（没有要检查的项目）");
   capabilities(adapter);
+  promptOverrides();
   if (repo) project(repo, adapter);
 
   console.log("");

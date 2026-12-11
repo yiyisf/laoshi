@@ -103,12 +103,22 @@ function parseScheduleId(id: string): { sessionId: string; id: string } | null {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * O-S2: how long to wait before the n-th (0-based) status check of one wait: `pollMs` at first,
+ * then 1.5 times longer each time, up to 5 times `pollMs` (1 s → 5 s by default). A step runs for
+ * minutes, so checking every second the whole time only loads dsh; a permission request or the end
+ * of the step is still noticed within a few seconds.
+ */
+export function pollDelay(pollMs: number, n: number): number {
+  return Math.round(Math.min(pollMs * 5, pollMs * 1.5 ** n));
+}
+
 export function createRuntimeWithClient(call: PluginCall, log: (message: string) => void, pollMs = 1000): AgentRuntime {
   const stepAgent = (id: string): StepAgent => ({
     id,
     async wait(timeoutMs: number): Promise<WaitOutcome> {
       const deadline = Date.now() + timeoutMs;
-      for (;;) {
+      for (let n = 0; ; n++) {
         const s = await call<Status>("status", { sessionId: id });
         const base = { error: null, lastMessage: null, pendingPermissions: [], usage: toAgentUsage(s.usage) };
         if (!s.exists) return { ...base, status: "error", error: `dsh 中找不到会话 ${id}` };
@@ -119,7 +129,7 @@ export function createRuntimeWithClient(call: PluginCall, log: (message: string)
           return { ...base, lastMessage: text, status: "idle" };
         }
         if (Date.now() >= deadline) return { ...base, status: "timeout" };
-        await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+        await sleep(Math.min(pollDelay(pollMs, n), Math.max(0, deadline - Date.now())));
       }
     },
     async followUp(text: string): Promise<void> {

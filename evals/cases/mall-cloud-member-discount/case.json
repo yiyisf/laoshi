@@ -1,0 +1,12 @@
+{
+  "title": "Spring Cloud：下单支持会员折扣（金额精度：BigDecimal、一次性四舍五入到分）",
+  "fixture": "mall-cloud",
+  "feature": "20261209-member-discount",
+  "profile": "quick",
+  "requires": ["java", "mvn"],
+  "scope": ["common/", "order-service/"],
+  "hidden": {
+    "dir": ".",
+    "command": ["mvn", "-B", "-ntp", "-U", "-fae", "test", "-Dtest=Hidden*", "-Dsurefire.failIfNoSpecifiedTests=false"]
+  }
+}

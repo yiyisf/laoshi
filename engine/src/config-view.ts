@@ -87,6 +87,14 @@ const CATALOG: Array<{ id: string; title: string; description: string; keys: Rec
           return `builder：${agent(a.builder, config)}；reviewer：${agent(a.reviewer, config)}；备用模型：${a.fallback ? agent(a.fallback, config) : "不用"}`;
         },
       },
+      stepAgents: {
+        label: "按步骤选模型",
+        description: "个别步骤单独指定的 agent（例如报告用便宜的模型），其余步骤按角色。",
+        display: (v, config) => {
+          const entries = Object.entries((v ?? {}) as PipelineConfig["stepAgents"]).filter(([, p]) => p);
+          return entries.length === 0 ? "不用（都按角色）" : entries.map(([step, p]) => `${STEPS[step as StepId]?.title ?? step}：${agent(p!, config)}`).join("；");
+        },
+      },
       defaultProfile: { label: "默认档位", description: "需求说明没写档位时用哪个。", display: (v) => `${PROFILE_LABELS[v as "quick"] ?? v}档` },
       profiles: {
         label: "各档位的轮数",
@@ -97,7 +105,7 @@ const CATALOG: Array<{ id: string; title: string; description: string; keys: Rec
             .join("；"),
       },
       reviewAxes: { label: "分方向评审", description: "代码评审分“规格”和“规范”两个方向各看一遍。", display: (v) => { const r = v as PipelineConfig["reviewAxes"]; return r.enabled ? `开（${profilesText(r.profiles)}）` : "关"; } },
-      reviewPanel: { label: "评审小组", description: "几个模型同时评审，再汇总。", display: (v) => { const r = v as PipelineConfig["reviewPanel"]; return r.enabled ? `${r.members.length} 位成员，用于${r.steps.map((s) => STEPS[s as StepId]?.title ?? s).join("、")}（${profilesText(r.profiles)}）` : "关"; } },
+      reviewPanel: { label: "评审小组", description: "几个模型同时评审，再汇总。", display: (v) => { const r = v as PipelineConfig["reviewPanel"]; return r.enabled ? `${r.members.length} 位成员，用于${r.steps.map((s) => STEPS[s as StepId]?.title ?? s).join("、")}（${profilesText(r.profiles)}）${r.risk ? `，只在高风险改动时启用（${[r.risk.paths?.length ? `路径 ${r.risk.paths.join("、")}` : "", r.risk.minChangedLines ? `改动 ≥ ${r.risk.minChangedLines} 行` : ""].filter(Boolean).join("，")}）` : ""}` : "关"; } },
       designProposals: { label: "方案提案", description: "方案设计前先让几个模型各出一份提案。", display: (v) => { const r = v as PipelineConfig["designProposals"]; return r.enabled ? `开（${profilesText(r.profiles)}${r.members.length ? `，${r.members.length} 位成员` : ""}）` : "关"; } },
     },
   },
@@ -197,6 +205,7 @@ const CATALOG: Array<{ id: string; title: string; description: string; keys: Rec
     keys: {
       notifyMilestones: { label: "进展通知", description: "方案定了、开始验证等关键点在对话里说一句。", display: onOff },
       notifiers: { label: "外部通知", description: "额外调用的通知模块（例如内部 IM）。", display: (v) => (Array.isArray(v) && v.length > 0 ? (v as Array<{ module: string; events?: string[] }>).map((n) => `${path.basename(n.module)}（${n.events ? n.events.join("、") : "全部事件"}）`).join("；") : "无") },
+      boardUrl: { label: "看板地址", description: "通知里附上的链接，点开直接到这个需求（确认方案、回答问题、验收）。", display: (v) => (typeof v === "string" && v ? v : "不附链接") },
       people: { label: "按人通知的账号", description: "需求方姓名对应的 IM 账号，通知模块按人发送时用。", display: (v) => { const n = Object.keys(v as object).length; return n > 0 ? `${n} 人` : "无"; } },
     },
   },

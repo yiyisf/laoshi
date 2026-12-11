@@ -206,6 +206,8 @@ export interface PipelineState {
    * worktree created for it, with its own code base and quality gate. See ADR 0025.
    */
   joint?: JointRepo[] | null;
+  /** O-F2: a configured human check (extension kind "human") waiting for, or given, a person's confirmation. */
+  humanCheck?: { id: string; title: string; attempt: number; status: "waiting" | "approved"; at: string; who?: string; instructions?: string } | null;
   /** Design confirmation point (1.8): which attempt's design is waiting or was confirmed. */
   approval?: { attempt: number; status: "waiting" | "approved"; at: string; auto?: boolean } | null;
   /** Quality gate: the checks' results before the change, and every run after a step (1.8). */

@@ -122,6 +122,7 @@ export default defineConfig({
             { text: "laoshi api 的 JSON 输出", link: "/reference/contracts/cli-json" },
             { text: "agent 平台运行时", link: "/reference/contracts/agent-runtime" },
             { text: "需求索引与使用记录", link: "/reference/contracts/usage-record" },
+            { text: "合规与安全审计事件", link: "/reference/contracts/audit-event" },
           ],
         },
         {
@@ -133,6 +134,8 @@ export default defineConfig({
             { text: "内置能力", link: "/reference/design/builtin-capabilities" },
             { text: "编写平台适配器", link: "/reference/design/adapter-guide" },
             { text: "命令行 agent 适配器", link: "/reference/design/cli-adapter" },
+            { text: "组织治理（0.4）", link: "/reference/design/governance" },
+            { text: "兼容与迁移（1.x → laoshi）", link: "/reference/design/compat-migration" },
           ],
         },
         {

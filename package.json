@@ -40,7 +40,8 @@
     "doctor": "node bin/req-doctor.mjs",
     "eval": "tsx engine/src/eval.ts",
     "eval:self-check": "tsx engine/src/eval.ts --reference",
-    "tokens": "node scripts/tokens-build.mjs"
+    "tokens": "node scripts/tokens-build.mjs",
+    "eval:conversation": "tsx engine/src/conversation-eval.ts"
   },
   "dependencies": {
     "@getpaseo/client": "^0.18.2",
@@ -66,6 +67,11 @@
     "principles/",
     "contracts/",
     "notifiers/",
+    "evals/README.md",
+    "evals/cases/",
+    "evals/fixtures/",
+    "evals/conversation/",
+    "evals/baselines/",
     "docs/guide/",
     "docs/adr/",
     "docs/design/",

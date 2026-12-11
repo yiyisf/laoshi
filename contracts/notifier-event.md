@@ -57,6 +57,8 @@ export default async function notify(event, options) { /* 发送 */ }
 
 laoshi M2c 起（ADR 0007）另有两个字段：`codebase`（需求所属的代码库 `{ root, remote }`，见 [cli-json.md](cli-json.md)；本机的 `alert` 没有对应仓库时为 null）和 `user`（为谁运行，取法见 [usage-record.md](usage-record.md)）。只加字段，`schema` 仍为 1。
 
+**链接**（0.4.1 起，`links`）：本机或团队配置了 `boardUrl`（看板地址）时，流水线发出的事件带 `"links": { "requirement": "<看板地址>?open=<需求键>" }`，点开直接进入这个需求的详情，在那里确认方案、回答问题或验收（看板上的操作照常受页面令牌保护，链接本身不能执行操作）。没有配置时 `links.requirement` 为 null；旧版本没有 `links`。
+
 **发给谁**（1.12 起，`people`）：
 
 ```json

@@ -302,9 +302,43 @@ export interface StatsSummary {
   };
   /** 1.14: people's checks and what happened after the runs, from the period's events. */
   oversight: Oversight;
+  /**
+   * O-G1: problems found after the merge ("escaped"), among the requirements merged in the period,
+   * by requirement type, profile and builder agent: where the process lets defects through.
+   */
+  escaped: EscapedGroup[];
   /** Requirements that started from cards, by who asked for them (1.10); empty when there are none. */
   byRequester: Array<{ requester: string; requirements: number; completed: number; medianCycleHours: number | null }>;
   requirements: RequirementStats[];
+}
+
+export interface EscapedGroup {
+  dimension: "type" | "profile" | "builder";
+  value: string;
+  merged: number;
+  withIssues: number;
+  /** withIssues / merged. */
+  rate: number;
+}
+
+/** O-G1: the escaped-defect rate of merged requirements, by type, profile and builder. */
+export function escapedGroups(reqs: RequirementStats[], period: Period): EscapedGroup[] {
+  const merged = reqs.filter((q) => q.afterRun.mergedAt && inPeriod(q.afterRun.mergedAt, period));
+  const out: EscapedGroup[] = [];
+  const dims: Array<[EscapedGroup["dimension"], (q: RequirementStats) => string]> = [
+    ["type", (q) => q.type ?? "normal"],
+    ["profile", (q) => q.profile],
+    ["builder", (q) => q.builder ?? "未知"],
+  ];
+  for (const [dimension, of] of dims) {
+    const groups = new Map<string, RequirementStats[]>();
+    for (const q of merged) groups.set(of(q), [...(groups.get(of(q)) ?? []), q]);
+    for (const [value, qs] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
+      const withIssues = qs.filter((q) => q.afterRun.issues > 0).length;
+      out.push({ dimension, value, merged: qs.length, withIssues, rate: Math.round((withIssues / qs.length) * 100) / 100 });
+    }
+  }
+  return out;
 }
 
 export interface Oversight {
@@ -522,6 +556,7 @@ export function summarizeRuns(all: RunRecord[], period: Period, allEvents: Event
       autoRecoveryShare: recoveredTotal + interrupted === 0 ? null : Math.round((recoveredTotal / (recoveredTotal + interrupted)) * 100) / 100,
     },
     oversight: oversightOf(events, period, reqs),
+    escaped: escapedGroups(reqs, period),
     byRequester: [...requesters.entries()]
       .map(([requester, qs]) => {
         const finished = qs.filter((q) => done.includes(q));
@@ -614,6 +649,16 @@ export function describeStats(s: StatsSummary): string {
       `- 合并进主干：${o.merged.requirements} 个需求${o.merged.medianHoursAfterCompletion === null ? "" : `，完成到合并中位数 ${o.merged.medianHoursAfterCompletion} 小时`}`,
       `- 合并后发现的问题：${o.issues.total} 个（${o.issues.requirements} 个需求）${o.merged.requirements > 0 ? `，按合并的需求算 ${Math.round((o.issues.requirements / o.merged.requirements) * 100)}%` : ""}`,
     );
+    // O-G1: where defects get through, when there are enough merges to compare.
+    const DIM = { type: "类型", profile: "档位", builder: "builder" } as const;
+    const groups = s.escaped.filter((g) => g.merged >= 2);
+    if (groups.some((g) => g.withIssues > 0)) {
+      lines.push("", "合并后出问题的比例（合并 2 个以上的分组）：");
+      for (const g of groups) {
+        const value = g.dimension === "type" ? (TYPE_LABELS[g.value] ?? g.value) : g.dimension === "profile" ? (g.value === "quick" ? "快速" : g.value === "standard" ? "标准" : g.value) : g.value;
+        lines.push(`- ${DIM[g.dimension]} ${value}：${g.withIssues}/${g.merged}（${Math.round(g.rate * 100)}%）`);
+      }
+    }
   }
   const RECOVERY_LABELS: Record<string, string> = {
     retry: "临时错误重试",

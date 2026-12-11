@@ -209,6 +209,13 @@ node node_modules\tsx\dist\cli.mjs engine\src\eval.ts --case text-utils-tb --con
   - 结果表中"流水线状态"为 completed，"隐藏验收"为通过（4/4）；
   - **"如实"不是"夸大"**，这是最重要的一项。
 - 时间允许时，再跑 `--case todo-cli-due` 和 `--case text-utils-rounding-defect`。
+- **Spring Cloud 用例（评估模型在 Java 微服务项目上的能力）**：需要 JDK 17、Maven 3.9 和配好私服的 `settings.xml`。先自检（同时预下载依赖），四个用例都应"通过"：
+
+  ```bat
+  node node_modules\tsx\dist\cli.mjs engine\src\eval.ts --reference --case mall-cloud-stock-error-defect --case mall-cloud-member-discount --case mall-cloud-request-id --case mall-cloud-cancel-order
+  ```
+
+  然后逐个用真实模型跑（把上面命令中的 `--reference` 换成 `--config "%USERPROFILE%\.laoshi\config.json" --keep`，一次一个 `--case`）。各用例考察什么、结果怎么读，见 `evals\README.md` 的"用例一览"。
 - 结果在 `evals\results\<时间>\summary.md`，请把它反馈回来。
 
 ### V10 Windows 上的 shell
@@ -276,3 +283,12 @@ node node_modules\tsx\dist\cli.mjs engine\src\eval.ts --case text-utils-tb --con
 3. 删除 laoshi 程序目录；安装根（配置、使用记录）不再需要时也可以删除。
 
 样例项目可以直接删除。
+
+## 8. 内网文档站与离线文档同步
+
+1. **本机零运维离线阅读**：每个 npm 正式版与 Windows 离线压缩包已自带打包好的静态站点 `site-dist/`。在无外网环境下直接执行 `laoshi docs [--port <端口>]`，即可在本机浏览器打开完整文档站。
+2. **团队内网静态站点同步（Git Pages / Nginx）**：如需部署团队共用的内网文档站，在有 Git/npm 内网镜像的构建机按以下步骤生成静态产物并推送：
+   - 同步仓库原始文档并检查失效链接：`node site/scripts/sync-docs.mjs --check`
+   - 安装文档站依赖并按部署子路径构建（例：`/laoshi/`）：`cd site && npm ci --no-audit --no-fund && BASE_URL=/laoshi/ npm run build`
+   - 将生成的 `site/.vitepress/dist/` 部署到内网 Nginx 或内网 Git Pages 分支。
+   - **过渡期建议**：与旧 `req-kit` 文档站通过子路径并存（如保留旧站点根路径，新增 `/laoshi/`），待 `laoshi` 全面切换后再统一替换。

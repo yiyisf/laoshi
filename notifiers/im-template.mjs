@@ -46,6 +46,8 @@ export default async function notify(event, options) {
   if (event.type === "blocked") lines.push("", ...event.details.questions.map((q, i) => `${i + 1}. ${q}`));
   if (event.people?.card) lines.push("", `卡片：${event.people.card.system} ${event.people.card.id}${event.people.card.url ? ` ${event.people.card.url}` : ""}`);
   if (event.type !== "digest" && event.type !== "alert") lines.push("", `需求目录：${event.feature.dir}${event.branch ? `（分支 ${event.branch}）` : ""}`);
+  // 配置了 boardUrl 时：一个链接直接打开这个需求，在那里确认方案、回答问题或验收。
+  if (event.links?.requirement) lines.push(`在看板中打开：${event.links.requirement}`);
   const text = lines.join("\n");
 
   // 发给谁（1.12）：需要需求方处理的事和结果（blocked、approval、phase_done、completed），

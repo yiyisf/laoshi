@@ -7,7 +7,7 @@
 决策记录，由流水线各步骤追加。制表符分隔，UTF-8，第一行为表头：
 
 ```text
-time	step	ref	decision	alternatives	reason	kind	needs_human
+time	step	ref	decision	alternatives	reason	kind	needs_human	principle
 ```
 
 | 列 | 内容 |
@@ -18,6 +18,7 @@ time	step	ref	decision	alternatives	reason	kind	needs_human
 | `decision` / `alternatives` / `reason` | 各一句话，不含换行和制表符 |
 | `kind` | `假设` / `取舍` / `偏离方案` / `驳回意见` / `不修复` |
 | `needs_human` | `yes` / `no`。`yes` 的行会被完成报告列入"需要你确认的决定" |
+| `principle` | 0.4.1 起。促成这个选择的工作原则名称（见 `principles/INDEX.md`），不是因为某条原则的写 `-`。较早的文件没有这一列 |
 
 ## changes.md
 
@@ -33,6 +34,10 @@ time	step	ref	decision	alternatives	reason	kind	needs_human
 ```
 
 spec.md 头部的"版本"与最新一节一致。
+
+## context-pack.md（代码地图）
+
+0.4.1 起由"方案设计"写入、"方案修订"同步更新，和 `design.md` 一起提交。给后续每一步的 agent 读的事实清单，控制在 80 行以内：相关文件（路径和作用）、调用关系、这次用到的项目约定（各附一个范例文件）、怎么运行、调研中发现的坑。后续步骤先读它再按需深入；发现过时之处以代码为准，并在各自的产物中说明。`laoshi api file` 可以读取。
 
 ## handoff.md（提测说明）
 

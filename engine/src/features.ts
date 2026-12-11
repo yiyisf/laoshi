@@ -42,8 +42,32 @@ interface Worktree {
   branch: string | null;
 }
 
+/**
+ * O-S1: long-lived processes (the board server, `laoshi api serve`) answer the same list many
+ * times a minute; they may keep `git worktree list` for a short while. Off (0) for one-shot
+ * commands, so the command line always sees the current worktrees.
+ */
+let worktreeCacheMs = 0;
+const worktreeCache = new Map<string, { at: number; list: Worktree[] }>();
+
+export function setWorktreeCacheMs(ms: number): void {
+  worktreeCacheMs = Math.max(0, ms);
+  worktreeCache.clear();
+}
+
 /** Worktrees of the repository containing `repo`, or just `repo` outside git. */
 export function worktrees(repo: string): Worktree[] {
+  if (worktreeCacheMs > 0) {
+    const hit = worktreeCache.get(repo);
+    if (hit && Date.now() - hit.at < worktreeCacheMs) return hit.list.filter((w) => fs.existsSync(w.path));
+    const list = listWorktrees(repo);
+    worktreeCache.set(repo, { at: Date.now(), list });
+    return list;
+  }
+  return listWorktrees(repo);
+}
+
+function listWorktrees(repo: string): Worktree[] {
   let out: string;
   try {
     out = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });

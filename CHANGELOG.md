@@ -2,6 +2,62 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
+## 0.4.1-beta.2 - 2026-12-11
+
+测试版（npm `beta` 标签，GitHub Pre-release）：用于在内网验证私有模型的评估效果。在 beta.1 的基础上新增 Spring Cloud 微服务评估用例，并让评估结果的对比更可靠。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
+
+### 使用者会看到的变化
+
+- **Spring Cloud 微服务评估用例**：新样例仓库 `mall-cloud`（Spring Boot 3.3 + Spring Cloud 2023.0、Java 17 的 Maven 多模块项目：公共模块、库存服务、经 OpenFeign 调用库存服务的订单服务），数据在内存中，不需要数据库、注册中心或 Docker。4 个用例：
+  - `mall-cloud-cancel-order`（标准档）：跨两个服务新增接口；先归还库存成功再改订单状态；防重复归还；下游失败返回 503
+  - `mall-cloud-stock-error-defect`（快速档，缺陷）：Feign 调用的业务错误透传、不可达转 503、失败不落单；只许改订单服务，改了库存服务记为越界
+  - `mall-cloud-request-id`（快速档）：`X-Request-Id` 链路标识在两个服务间透传（公共过滤器 + Feign 拦截器、非法值重新生成）
+  - `mall-cloud-member-discount`（快速档）：会员折扣的金额精度（`BigDecimal`、只在最后一步 HALF_UP 舍入）
+- **评估对比更可靠**：
+  - 流水线因平台问题失败（"Transport not connected"、daemon 不响应）或隐藏测试的依赖下载不了，这次运行自动标为"作废"，结果中列出、要求重跑，不计入汇总
+  - `laoshi eval --compare` 只比两边都有有效运行的用例，"跳过"和"作废"不再算成未通过；每一边可以用逗号给多个结果目录，合并多次运行（逐个用例显示"2/3"，用时、轮次、追问、token 取平均）
+  - 对比表新增运行次数、保守、停下请需求方决定、步骤失败、平均修复轮次；汇总中的人工介入分成"停下请需求方决定"和"步骤失败"
+  - 用例可以声明需要的命令（`case.json` 的 `requires`，例如 `java`、`mvn`），本机没有时记为"跳过"
+- **参考基线**：`evals/baselines/0.4.1-dev-haiku-5-5.md`，Haiku 5.5 在全部 8 个用例上隐藏验收 100%、没有夸大，可作为内网模型的对照。
+- `evals/README.md` 新增"对比两次评估"：不同工具与模型、同一工具不同版本提示词，两类对比的做法和各自优先看的指标。
+
+### 升级须知
+
+- 直接升级：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`（公司内网镜像加 `--registry <地址>`；没有镜像时用 GitHub Release 上的 Windows 离线安装包）。回到正式版：`laoshi upgrade 0.4.0`。没有配置变化。
+- 跑 Spring Cloud 用例需要 JDK 17、Maven 3.9（`java`、`mvn` 在 PATH 中），以及在 `~/.m2/settings.xml` 中配好私服（或用环境变量 `MAVEN_ARGS` 指定）。先 `laoshi eval --reference --case mall-cloud-cancel-order …` 自检，同时把依赖下载到本地；没有 Java 的机器上这些用例自动跳过。
+- 机器内存小（例如 4 GB）时，评估用的配置中设 `"archiveStepAgents": true`，并且一次只跑一个用例，否则 Paseo daemon 可能因内存不足失去响应。
+
+## 0.4.1-beta.1 - 2026-12-08
+
+测试版（npm `beta` 标签，GitHub Pre-release）：用于内网安装试用并采集真实环境的评估基线。主要内容是性能（插件常驻调用）、受控流程扩展（检查型扩展、人工确认节点、执行条件、前置挂载与流程预览）、提示词与模型（代码地图、评审证据、按步骤选模型、评审小组按风险启用）、看板实时更新与验收证据、对话阶段由程序判断与例子地图、对话评估自动化与提示词前后对比、合并后问题分组统计与 MCP 服务，以及 paseo-req-kit 2.0 薄分发包。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
+
+### 使用者会看到的变化
+
+- **插件更快**：新增 `laoshi api serve`，Paseo 插件改为常驻调用，不再每次启动 node、编译引擎（原来每次约 0.5 秒，Windows 上更慢）；旧版 laoshi 或改动类命令自动退回原来的方式。设置 `LAOSHI_API_SERVE=0` 可关闭。dsh 等待步骤结束时的轮询间隔从 1 秒逐步拉长到 5 秒。
+- **Web 看板实时更新**：需求列表和打开着的详情在需求有变化时自动刷新，操作后不再整页重新加载；列表显示"现在在做什么"（运行中的步骤、轮次、已进行的时间和上一步的结论），Paseo 插件列表同样显示。
+- **验收证据**：验收工作台为每条验收标准显示验证步骤提到的截图和日志。
+- **通知带看板链接**：在本机或团队配置中写 `boardUrl`（看板地址）后，IM 通知附上"在看板中打开"的链接，直接到这个需求确认方案、回答问题或验收。
+- **流程扩展**（`extensions`）：可以挂在固定步骤**之前**（`before`）；`review: true` 的检查发现问题时交给修复步骤、修完再检查（最多 `maxRounds` 轮）；`kind: "human"` 的人工确认节点让流程停下，等人确认（`req approve`）后继续；`when` 按改动的文件或是否改界面决定是否执行。`laoshi flow show` 预览实际会走的流程，看板详情显示每个扩展的结果。说明见《项目定制与运行规则》的"流程扩展"一节。
+- **按步骤选模型**：`stepAgents` 给个别步骤单独指定 agent（例如完成报告、提测说明用便宜的模型）；评审小组可以设 `reviewPanel.risk`，只在高风险改动时启用。
+- **提示词**：方案设计额外写代码地图 `context-pack.md`，后续步骤先读它；代码评审"阻塞""重要"的意见必须附证据；快速档省略只与多轮步骤有关的说明。
+- **本机提示词覆盖**：`prompts.local` 支持只替换某一小节（`<文件>.replace.md`）或追加（`<文件>.append.md`）；整份覆盖的在官方文件更新后由 `laoshi doctor` 提醒。新增 `laoshi prompts list|show|override|diff|rebase`。
+- **对话阶段**：访谈以"例子地图"（规则、例子、反例、疑问）为骨架；工作区怎么用、需求到了哪一步、访谈和需求说明能否结束由程序判断（`start-pipeline --chat-next` / `--chat-check`）；明显的小改动直接进小改动手册；跳过的步骤在待办里注明原因；无人值守的需求先检查卡片是否说清楚，不清楚的先请需求方补充。
+- **管理**：`laoshi stats` 按需求类型、档位、builder 统计合并后出问题的比例；`laoshi lessons --draft` 把反复出现的评审问题写成项目规则草稿；`laoshi doctor` 检查团队配置是否在 git 中、有无未提交的修改，以及验证方法 `verify.md` 是否有待合入的建议。
+- **MCP 服务**：`laoshi mcp [--read-only]` 以 MCP（stdio）提供需求列表、详情、文档、历史、统计和操作，任何支持 MCP 的 agent 平台都可以接入。
+- **paseo-req-kit 2.0 薄分发包**与 `/req*` 转发 skill（1.x 迁移，含回滚演练）。
+
+### 评估（本版的主要用途）
+
+- **端到端基线**：`npm run eval`（真实平台），结果在 `evals/results/<时间>/`。自动确认方案和人工确认节点后续跑；`GLOSSARY.md` 不再被记为越界改动；结果新增 token。和上一份基线对比：`npm run eval -- --compare <结果 A> <结果 B>`。试提示词改动：`npm run eval -- --prompts <prompts.local 目录>`。
+- **对话基线**：`npm run eval:conversation`，10 个剧本，一个 agent 扮演需求方、程序检查加评分 agent 打分，结果在 `evals/results/conversation-<时间>/`。被评估的平台上要装好本版的 skill，agent 用不需要逐条批准的模式。
+- **在装好的 laoshi 上直接运行**（不需要源码）：评估用例随安装包提供，`laoshi eval --reference` 先自检，`laoshi eval` 跑端到端基线，`laoshi eval-conversation` 跑对话基线，`laoshi eval --compare <A> <B>` 对比；结果写到当前目录的 `laoshi-eval-results/`。使用本机的 `~/.laoshi/config.json`（或 `--config`）。在源码目录中 `npm run eval` / `npm run eval:conversation` 同样可用。
+
+### 升级须知
+
+- 直接升级：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`（公司内网镜像加 `--registry <地址>`；没有镜像时用 GitHub Release 上的 Windows 离线安装包），之后重启 Paseo 或 `dsh --profile web`。回到正式版：`laoshi upgrade 0.4.0`。
+- `decisions.tsv` 新增第 9 列 `principle`；已有的 8 列文件照常可读，agent 会在表头末尾补上这一列。
+- 配置新增可选项 `stepAgents`、`reviewPanel.risk`、`boardUrl`，扩展新增 `before`、`when`、`review`、`maxRounds`、`kind: "human"`；不写时行为与 0.4.0 相同。
+
 ## 0.4.0 - 2026-12-01
 
 正式版（npm `latest` 标签）：交付 P2 组织治理（仅报告版 G1–G5）：追加写合规与安全审计账本、安装级只报告组织策略与 `doctor` 检查、跨机 `laoshi governance`（含 `--export`/`--merge`/`--report`/BOM CSV）与 `laoshi api governance`、`digest --with-governance` 通知集成，以及 Web 看板（`dsh`）与 Paseo 插件同步展示的「使用统计 → 合规与安全」视图。安装：`npx -y @yiyi_zhang/laoshi@latest install --platform <dsh|paseo>`。
