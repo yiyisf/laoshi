@@ -61,6 +61,7 @@
     "adapters/*/skill/**",
     "adapters/dsh/plugin/",
     "adapters/paseo/plugin/",
+    "adapters/paseo/team-server/",
     "ui/",
     "adapters/dsh/intranet/",
     "skills/",

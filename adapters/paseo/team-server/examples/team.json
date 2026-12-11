@@ -1,0 +1,13 @@
+{
+  "routing": "host",
+  "hostPattern": "{user}.paseo.corp.example.com",
+  "portRange": [17000, 17099],
+  "tls": {
+    "cert": "/etc/laoshi-team/tls/fullchain.pem",
+    "key": "/etc/laoshi-team/tls/privkey.pem"
+  },
+  "paseoBin": "/opt/laoshi-team/node_modules/.bin/paseo",
+  "laoshiBin": "/opt/laoshi-team/node_modules/.bin/laoshi",
+  "proxyFormat": "nginx",
+  "proxyOut": "/etc/nginx/conf.d/laoshi-team.conf"
+}

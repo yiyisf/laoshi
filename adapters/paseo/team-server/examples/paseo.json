@@ -1,0 +1,12 @@
+{
+  "daemon": {
+    "relay": { "enabled": false }
+  },
+  "features": {
+    "dictation": { "enabled": false },
+    "webUi": { "enabled": true }
+  },
+  "agents": {
+    "idleRuntimeCleanup": true
+  }
+}
