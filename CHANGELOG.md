@@ -2,6 +2,21 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
+## 0.4.1 - 2026-12-19
+
+正式版（npm `latest` 标签）：汇总 `0.4.1-beta.1` 与 `0.4.1-beta.2` 的全部能力（插件常驻调用 `api serve`、看板实时更新与验收证据、受控流程扩展、按步骤选模型、对话阶段程序判断与例子地图、MCP 服务、评估体系与 Spring Cloud 微服务用例、`paseo-req-kit` 2.0 薄分发包），并将 Paseo 需求插件与平台兼容范围升级至最新 Paseo **`0.22.0`**（`>=0.11.0 <0.23.0`）。安装：`npx -y @yiyi_zhang/laoshi@latest install --platform <dsh|paseo>`。
+
+### 使用者会看到的变化
+
+- **Paseo 插件与版本范围支持至 `0.22.0`**：根目录 `package.json` 的 `reqKit.paseo` 与插件清单 `adapters/paseo/plugin/paseo-plugin.json` 的 `requirements.paseo` 放宽至 `>=0.11.0 <0.23.0`；插件开发依赖 `@getpaseo/client`、`@getpaseo/plugin`、`@getpaseo/protocol` 升级至 `0.22.0`，通过类型检查并在真实 Paseo `0.22.0` daemon 上验证加载运行与 `laoshi doctor`。
+- **汇总 `0.4.1-beta.1` / `0.4.1-beta.2`**：详见下方各测试版条目。
+
+### 升级须知
+
+- **平滑升级**：在已安装机器运行 `laoshi upgrade`（公司内网镜像加 `--registry <地址>`），自动更新程序、skill 与插件（Paseo 插件会自动刷新并重载）。
+- **内网离线包与摸高**：Windows / dsh 离线包见 `laoshi-0.4.1-<commit>-win32-x64.zip`，摸高专家包见 `laoshi-expert-0.4.1.zip`。
+- **兼容性提示**：`decisions.tsv` 新增第 9 列 `principle`（已有 8 列文件照常可读）；配置新增可选项 `stepAgents`、`reviewPanel.risk`、`boardUrl`，扩展新增 `before`、`when`、`review`、`maxRounds`、`kind: "human"`。
+
 ## 0.4.1-beta.2 - 2026-12-11
 
 测试版（npm `beta` 标签，GitHub Pre-release）：用于在内网验证私有模型的评估效果。在 beta.1 的基础上新增 Spring Cloud 微服务评估用例，并让评估结果的对比更可靠。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
@@ -57,6 +72,7 @@ laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题
 - 直接升级：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`（公司内网镜像加 `--registry <地址>`；没有镜像时用 GitHub Release 上的 Windows 离线安装包），之后重启 Paseo 或 `dsh --profile web`。回到正式版：`laoshi upgrade 0.4.0`。
 - `decisions.tsv` 新增第 9 列 `principle`；已有的 8 列文件照常可读，agent 会在表头末尾补上这一列。
 - 配置新增可选项 `stepAgents`、`reviewPanel.risk`、`boardUrl`，扩展新增 `before`、`when`、`review`、`maxRounds`、`kind: "human"`；不写时行为与 0.4.0 相同。
+>>>>>>> origin/main
 
 ## 0.4.0 - 2026-12-01
 
