@@ -1,6 +1,6 @@
 {
   "name": "laoshi-paseo-plugin",
-  "version": "0.4.1-dev",
+  "version": "0.4.1",
   "private": true,
   "description": "The laoshi plugin for Paseo. Ships inside the laoshi package (adapters/paseo/plugin); installed with laoshi plugin install.",
   "type": "module",
@@ -8,9 +8,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.11.2",
-    "@getpaseo/plugin": "0.11.2",
-    "@getpaseo/protocol": "0.11.2",
+    "@getpaseo/client": "0.22.0",
+    "@getpaseo/plugin": "0.22.0",
+    "@getpaseo/protocol": "0.22.0",
     "@tanstack/react-query": "^5.90.0",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",

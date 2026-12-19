@@ -2,6 +2,22 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
+## 0.4.1 - 2026-12-19
+
+正式版（npm `latest` 标签）：升级 Paseo 需求插件与平台兼容范围至最新 Paseo `0.22.0`（支持 `>=0.11.0 <0.23.0`），并汇总 `0.4.0` 之后的 P3 兼容性与文档更新（`paseo-req-kit` 2.0 薄分发包与转发 skill、文档站同步、评估 runner `--approve` 续跑与 Paseo `pi` DeepSeek 基线）。安装：`npx -y @yiyi_zhang/laoshi@latest install --platform <dsh|paseo>`。
+
+### 使用者会看到的变化
+
+- **Paseo 插件与版本范围支持至 `0.22.0`**：根目录 `package.json` 的 `reqKit.paseo` 与插件清单 `adapters/paseo/plugin/paseo-plugin.json` 的 `requirements.paseo` 放宽至 `>=0.11.0 <0.23.0`；插件开发依赖 `@getpaseo/client`、`@getpaseo/plugin`、`@getpaseo/protocol` 升级至 `0.22.0` 并通过完整类型检查，避免在 Paseo `0.18–0.22` 下因版本范围拦截导致插件无法加载。
+- **`paseo-req-kit` 2.0 薄分发包与迁移演练**：新增 `packages/paseo-req-kit/`、`/req*` 薄转发 skill 及 1.x 全量迁移与回滚演练。
+- **文档站与参考手册同步**：将 `0.4` 治理与兼容说明同步到文档站，统一命令与配置参考并更新 roadmap。
+- **评估与基线**：`evals` runner 新增 `--approve` 非交互续跑支持，并归档 Paseo `pi` DeepSeek 端到端评估基线。
+
+### 升级须知
+
+- **平滑升级**：在已安装机器运行 `laoshi upgrade`（公司内网镜像加 `--registry <地址>`），自动更新程序、skill 与插件（Paseo 插件会自动刷新并重载）。
+- **内网离线包与摸高**：Windows / dsh 离线包见 `laoshi-0.4.1-<commit>-win32-x64.zip`，摸高专家包见 `laoshi-expert-0.4.1.zip`。
+
 ## 0.4.0 - 2026-12-01
 
 正式版（npm `latest` 标签）：交付 P2 组织治理（仅报告版 G1–G5）：追加写合规与安全审计账本、安装级只报告组织策略与 `doctor` 检查、跨机 `laoshi governance`（含 `--export`/`--merge`/`--report`/BOM CSV）与 `laoshi api governance`、`digest --with-governance` 通知集成，以及 Web 看板（`dsh`）与 Paseo 插件同步展示的「使用统计 → 合规与安全」视图。安装：`npx -y @yiyi_zhang/laoshi@latest install --platform <dsh|paseo>`。
