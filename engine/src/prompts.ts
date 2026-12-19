@@ -1,17 +1,27 @@
 import fs from "node:fs";
 import path from "node:path";
+import { resolvePrompt } from "./prompt-overrides.js";
 import { wordsFor } from "./runtime-loader.js";
 import { type PlatformWords, renderWords } from "./words.js";
 
 // Prompt sources, from least to most specific:
 //   <kit>/engine/prompts/<file>                    shipped with this version
 //   <kit home>/prompts.local/<file>                machine-wide override; replaces the shipped file, survives upgrades
+//   <kit home>/prompts.local/<file>.replace.md     replaces only the same-heading "## " sections (O-P1)
+//   <kit home>/prompts.local/<file>.append.md      appended after the shipped file (O-P1)
 //   <kit>/principles/INDEX.md                      principles, also read by the chat skills
 //   <repo>/.requirement-pipeline/project-notes.md  appended to every step of this project
 //   <repo>/.requirement-pipeline/verify.md         appended to the steps that build, start or test the project
 //   <repo>/.requirement-pipeline/steps/<step>.md   appended to one step of this project
 
 export const PROJECT_DIR = ".requirement-pipeline";
+
+/**
+ * Project files the step prompts tell agents to update as part of any requirement (the design step
+ * adds new business terms to GLOSSARY.md; older projects call it CONTEXT.md). They are never out of
+ * a requirement's scope: the scope check and the evaluation do not count them.
+ */
+export const PROJECT_KNOWLEDGE_FILES: readonly string[] = ["GLOSSARY.md", "CONTEXT.md"];
 
 export interface PromptLocations {
   promptsDir: string;
@@ -26,9 +36,17 @@ export interface PromptSources extends PromptLocations {
 }
 
 export function readToolPrompt(sources: PromptSources, file: string): string {
-  const local = path.join(sources.localPromptsDir, file);
-  const shipped = path.join(sources.promptsDir, file);
-  return renderWords(fs.readFileSync(fs.existsSync(local) ? local : shipped, "utf8").trim(), sources.words ?? wordsFor());
+  return renderWords(resolvePrompt(sources.promptsDir, sources.localPromptsDir, file), sources.words ?? wordsFor());
+}
+
+/**
+ * O-P4: prompt text for a profile: parts marked <!-- standard-only --> … <!-- /standard-only -->
+ * are left out of quick runs (one round of each step, no design confirmation point), and the
+ * markers themselves never reach the agent.
+ */
+export function forProfile(text: string, profile: string): string {
+  const pattern = /^[ \t]*<!-- standard-only -->[ \t]*\r?\n([\s\S]*?)^[ \t]*<!-- \/standard-only -->[ \t]*(?:\r?\n|$)/gm;
+  return text.replace(pattern, (_m, body: string) => (profile === "quick" ? "" : body));
 }
 
 /** The shared principles, as a prompt section, or null when the index is missing. */

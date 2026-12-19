@@ -162,7 +162,8 @@ export const createRuntime: RuntimeFactory = async () => {
       const bare = key.replace(/@.*$/, "");
       const isProposal = bare.startsWith("design_proposal-");
       const isPanel = !isProposal && /-p\d+$/.test(bare);
-      const stepId = isProposal ? "design_proposal" : isPanel ? "panel_review" : bare.replace(/-r\d+$/, "").replace(/-s\d+$/, "");
+      // O-F1: the fix of a check extension's problems ("ext-<id>-fix-r<n>") is a review_fix step.
+      const stepId = isProposal ? "design_proposal" : isPanel ? "panel_review" : /^ext-.+-fix-r\d+$/.test(bare) ? "review_fix" : bare.replace(/-r\d+$/, "").replace(/-s\d+$/, "");
       const behavior: FakeBehavior = scenario.steps?.[key] ?? scenario.steps?.[stepId] ?? {};
       const resultAbs = path.join(input.cwd, resultRel);
       const startNumber = (startsByKey.get(key) ?? 0) + 1;

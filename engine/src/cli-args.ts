@@ -14,6 +14,10 @@ export const USAGE = `用法：
   start-pipeline --list                           列出这个项目所有工作区中的需求
   start-pipeline --feature <功能目录> --track     开始谈需求时登记它，需求总览里从"对齐中"就能看到（1.14）
   start-pipeline --card-fields                    团队对接了外部系统时，确认需求说明时要一并确认的卡片字段
+  start-pipeline --chat-next [--feature <目录>] [--json]
+                                                  对话现在的情况：工作区怎么用、项目是否接入、需求到了哪一步、下一步做什么
+  start-pipeline --chat-check interview|spec --feature <目录> [--profile quick|standard] [--json]
+                                                  访谈或需求说明能不能结束；不能时列出问题并以退出码 1 结束
   start-pipeline --feature <功能目录> --spec-review  确认前请另一个模型独立审阅需求说明草稿（后台进行，结果发回对话）
   start-pipeline --feature <功能目录> --worktree     为这个需求新建 worktree 工作区并在那里开发（对话目录不变）
   start-pipeline --feature <功能目录> --at 22:00     预约在指定时间开始（也可以写"明天 8:30""2026-10-14 08:30""+2h"）
@@ -56,6 +60,9 @@ export function parseLaunchArgs(argv: string[]): LaunchArgs {
       stop: { type: "boolean", default: false },
       list: { type: "boolean", default: false },
       "card-fields": { type: "boolean", default: false },
+      "chat-next": { type: "boolean", default: false },
+      "chat-check": { type: "string" },
+      json: { type: "boolean", default: false },
       track: { type: "boolean", default: false },
       "review-fix": { type: "boolean", default: false },
       "spec-review": { type: "boolean", default: false },
@@ -77,7 +84,9 @@ export function parseLaunchArgs(argv: string[]): LaunchArgs {
     console.log(USAGE);
     process.exit(0);
   }
-  if (!values.feature && !values.list && !values.status && !values["card-fields"]) {
+  const chatCheck = values["chat-check"]?.trim().toLowerCase();
+  if (chatCheck !== undefined && chatCheck !== "interview" && chatCheck !== "spec") throw new Error(`--chat-check 只能是 interview 或 spec，收到 "${values["chat-check"]}"`);
+  if (!values.feature && !values.list && !values.status && !values["card-fields"] && !values["chat-next"]) {
     throw new Error(`缺少 --feature\n\n${USAGE}`);
   }
   const profile = values.profile?.trim().toLowerCase();
@@ -129,6 +138,9 @@ export function parseLaunchArgs(argv: string[]): LaunchArgs {
     stop: values.stop ?? false,
     list: values.list ?? false,
     cardFields: values["card-fields"] ?? false,
+    chatNext: values["chat-next"] ?? false,
+    chatCheck: (chatCheck as "interview" | "spec" | undefined) ?? null,
+    json: values.json ?? false,
     track: values.track ?? false,
     reviewFix: values["review-fix"] ?? false,
     specReview: values["spec-review"] ?? false,

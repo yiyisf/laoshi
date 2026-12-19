@@ -33,6 +33,20 @@ export function changedFiles(repo: string, base: string | null): string[] | null
   return [...files].sort();
 }
 
+/** O-N3: lines added plus removed since `base` (tracked files), or null when unknown. */
+export function changedLineCount(repo: string, base: string | null, exclude: string | null = null): number | null {
+  if (!base) return null;
+  const out = git(repo, ["diff", "--numstat", base]);
+  if (out === null) return null;
+  let total = 0;
+  for (const line of out.split("\n")) {
+    const [added, removed, file] = line.split("\t");
+    if (!file || (exclude && file.startsWith(exclude))) continue;
+    total += (Number(added) || 0) + (Number(removed) || 0);
+  }
+  return total;
+}
+
 /**
  * Which of `files` changed since `commit` (committed or not); null when the commit is not
  * in this repository. Used to tell whether acceptance tests committed first were changed later.

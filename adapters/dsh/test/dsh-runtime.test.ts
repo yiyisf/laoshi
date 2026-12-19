@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { CHAT_MODEL, createRuntimeWithClient, stepModel, PluginUnavailableError, pluginClient, toAgentUsage } from "../dsh-runtime.js";
+import { CHAT_MODEL, createRuntimeWithClient, pollDelay, stepModel, PluginUnavailableError, pluginClient, toAgentUsage } from "../dsh-runtime.js";
 import { channelPaths } from "../plugin/channel.mjs";
 import { apply } from "../plugin/index.mjs";
 
@@ -643,4 +643,8 @@ test("dsh client.js 声明 dsh.client，注册左侧菜单与主面板并转发�
     "parent-1",
   ]);
   for (const c of effectCleanups) c();
+});
+
+test("dsh 等待步骤（O-S2）：一开始每 pollMs 查一次，之后逐步拉长，最多 5 倍", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 10].map((n) => pollDelay(1000, n)), [1000, 1500, 2250, 3375, 5000, 5000, 5000]);
 });

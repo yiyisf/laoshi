@@ -199,8 +199,15 @@ async function main(): Promise<number> {
       type,
       codeBase: startOver ? null : (mode.previous.codeBase ?? null),
       // --approve: the requester confirmed the design that was waiting at the confirmation point.
+      // O-F2: --approve answers a configured human check when one is waiting, else the design.
+      humanCheck:
+        args.approve && mode.previous.status === "waiting_for_approval" && mode.previous.humanCheck?.status === "waiting"
+          ? { ...mode.previous.humanCheck, status: "approved", at: now }
+          : startOver
+            ? null
+            : (mode.previous.humanCheck ?? null),
       approval:
-        args.approve && mode.previous.status === "waiting_for_approval"
+        args.approve && mode.previous.status === "waiting_for_approval" && mode.previous.humanCheck?.status !== "waiting"
           ? { attempt: mode.previous.attempt, status: "approved", at: now }
           : // 1.14: code review comments do not change what the requester confirmed: no second confirmation.
             args.reviewFix && mode.previous.approval?.status === "approved"
@@ -226,7 +233,9 @@ async function main(): Promise<number> {
         ? mode.reason
         : mode.kind === "restart"
           ? "按 --restart 从头开始"
-          : args.approve
+          : args.approve && mode.previous.humanCheck?.status === "waiting"
+            ? `人工确认「${mode.previous.humanCheck.title}」已通过，继续`
+            : args.approve
             ? "需求方已确认方案，开始写代码"
             : "从中断处继续，已完成的步骤沿用结果";
     log(`继续流水线：${featureDir}（第 ${state.attempt} 次尝试，${PROFILE_LABELS[profile]}档）—— ${why}`);

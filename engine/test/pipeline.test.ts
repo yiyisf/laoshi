@@ -2146,12 +2146,13 @@ test("范围检查：方案列出的文件之外的改动交给代码评审逐�
       "design_review-r1": { result: { verdict: "changes_required" } },
       // The revision adds config/app.json to the plan; docs/notes.md stays outside it.
       "design_revise-r1": { result: { status: "done", files: ["src/", "config/app.json"] } },
-      implement: { writeFiles: { "src/a.ts": "x", "config/app.json": "{}", "docs/notes.md": "n" } },
+      // GLOSSARY.md: the design step is told to add new terms to it; never out of scope.
+      implement: { writeFiles: { "src/a.ts": "x", "config/app.json": "{}", "docs/notes.md": "n", "GLOSSARY.md": "## 术语\n" } },
     },
   };
   const { code, out } = runMain(env, scenario);
   assert.equal(code, 0, out);
-  assert.match(prompt(env, "code_review-r1"), /范围检查（流水线比对）：共改动 3 个文件，其中 1 个不在方案列出的范围内：docs\/notes\.md/);
+  assert.match(prompt(env, "code_review-r1"), /范围检查（流水线比对）：共改动 4 个文件，其中 1 个不在方案列出的范围内：docs\/notes\.md/);
   assert.match(prompt(env, "code_review-r1"), /\*\*影响面\*\*/);
 });
 

@@ -38,6 +38,8 @@ export interface NotifierEvent {
   text: string;
   /** Type-specific fields; see contracts/notifier-event.md. */
   details: Record<string, unknown>;
+  /** O-U3: where to open the requirement (the board, when `boardUrl` is configured). */
+  links?: { requirement: string | null };
   /**
    * 1.12: who the event is for. `audience` "requester" (something the requester has to do, or
    * the result) or "team" (progress, interruptions, the machine's own alerts). `requester` is the
@@ -50,6 +52,14 @@ export interface NotifierEvent {
     card: { system: string; id: string; url: string | null } | null;
     recipients: Array<{ name: string; accounts: Record<string, string> }>;
   };
+}
+
+/** O-U3: the board address that opens one requirement ("?open=<key>"), or null without a board. */
+export function requirementLink(boardUrl: string | null, key: string): string | null {
+  if (!boardUrl) return null;
+  const url = new URL(boardUrl);
+  url.searchParams.set("open", key);
+  return url.toString();
 }
 
 /** Events that are the requester's to act on, or their result (1.12). */

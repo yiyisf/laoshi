@@ -102,6 +102,11 @@ try {
   run("git", ["init", "-q"], { cwd: project });
   const list = node([req, "list"], { cwd: project, env });
   list.code === 0 ? ok("laoshi list（引擎经 tsx 启动）") : fail("laoshi list", list.out);
+  // Baselines on machines that installed laoshi from a registry (no source checkout): the cases ship
+  // with the package, and the reference implementations pass their hidden tests from there.
+  const evalOut = path.join(work, "eval-results");
+  const evalRun = node([req, "eval", "--reference", "--case", "text-utils-tb", "--out", evalOut], { cwd: project, env, timeout: 300_000 });
+  evalRun.code === 0 && fs.existsSync(path.join(evalOut, "results.json")) ? ok("laoshi eval --reference（评估用例随安装包提供）") : fail("laoshi eval --reference", evalRun.out);
   const docsHelp = node([req, "docs", "--help"], { env });
   docsHelp.code === 0 ? ok("laoshi docs --help") : fail("laoshi docs --help", docsHelp.out);
 

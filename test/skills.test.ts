@@ -90,3 +90,16 @@ test("skill 按平台渲染（laoshi M2e）：占位符都替换掉；dsh 用 la
     assert.match(setup, /\/opt\/laoshi\/contracts\/verify\.md/);
   }
 });
+
+test("手册写作规范（O-B10）：跨手册引用写步骤名，不写\"第 N 步\"（改了编号引用就会悄悄失效）", () => {
+  for (const file of markdownFiles(SKILLS)) {
+    const text = fs.readFileSync(file, "utf8");
+    const bad = /`[\w./{}-]*\.md`\s*(?:的)?\s*第\s*\d+\s*步/.exec(text);
+    assert.equal(bad, null, `${path.relative(ROOT, file)}：${bad?.[0]}，改为写那一步的名称`);
+  }
+});
+
+test("手册（O-B4）：跳过的步骤留在待办里并写明原因", () => {
+  const text = fs.readFileSync(path.join(SKILLS, "laoshi", "SKILL.md"), "utf8");
+  assert.match(text, /跳过的步骤不要删掉/);
+});

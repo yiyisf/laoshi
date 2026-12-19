@@ -426,6 +426,25 @@ export function approvalMessage(input: {
   ].join("\n");
 }
 
+/** O-F2: the run waits for a configured human check. */
+export function humanCheckMessage(input: { featureDir: string; title: string; who: string | null; instructions: string | null; approveCommand: string; reminderHours?: number | null }): string {
+  return [
+    `${HEADER.replace("【需求开发流水线通知】", "【需求开发流水线通知 · 等待人工确认】")}`,
+    "",
+    `功能目录：${input.featureDir}`,
+    `情况：按项目配置，流程在这里等待人工确认「${input.title}」${input.who ? `，由 ${input.who} 确认` : ""}。确认之前流水线不会继续。`,
+    ...(input.instructions ? [`要确认的内容：${input.instructions}`] : []),
+    "",
+    "请这样处理：",
+    `1. 告诉用户需要谁确认什么${input.who ? `，必要时请用户转告 ${input.who}` : ""}。`,
+    `2. 确认通过后，执行下面的命令继续：\n\n${input.approveCommand}`,
+    "3. 确认不通过的：问清楚哪里不行，按需求对齐时的方式更新需求说明或记录问题，然后停止这次运行或改需求，不要执行上面的命令。",
+    ...(input.reminderHours ? ["", `（如果 ${input.reminderHours} 小时内还没有确认，会在这个对话里提醒一次。）`] : []),
+    "",
+    nextStepHint(`等待人工确认「${input.title}」`, "「确认通过」继续，或说明哪里不行"),
+  ].join("\n");
+}
+
 export function approvalReminderMessage(input: { featureDir: string; hours: number; previewPath: string; approveCommand: string }): string {
   return [
     "【需求开发流水线通知】这是一条预约的提醒，不是用户发的。",

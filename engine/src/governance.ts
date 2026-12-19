@@ -42,6 +42,7 @@ function collectAgentTargets(config: PipelineConfig): Array<{ label: string; pro
     { label: "agents.reviewer", profile: config.agents.reviewer },
   ];
   if (config.agents.fallback) list.push({ label: "agents.fallback", profile: config.agents.fallback });
+  for (const [step, profile] of Object.entries(config.stepAgents ?? {})) if (profile) list.push({ label: `stepAgents.${step}`, profile });
   if (config.reviewPanel.enabled) {
     config.reviewPanel.members.forEach((member, i) => {
       list.push({ label: `reviewPanel.members[${i}]`, profile: member });

@@ -1,0 +1,12 @@
+{
+  "title": "Spring Cloud：取消订单并归还库存（跨服务新接口、失败时不改状态、防重复归还）",
+  "fixture": "mall-cloud",
+  "feature": "20261209-cancel-order",
+  "profile": "standard",
+  "requires": ["java", "mvn"],
+  "scope": ["common/", "inventory-service/", "order-service/"],
+  "hidden": {
+    "dir": ".",
+    "command": ["mvn", "-B", "-ntp", "-U", "-fae", "test", "-Dtest=Hidden*", "-Dsurefire.failIfNoSpecifiedTests=false"]
+  }
+}

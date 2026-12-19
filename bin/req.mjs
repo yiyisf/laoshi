@@ -64,7 +64,17 @@ const HELP = `laoshi ${version}（${kitRoot}）
                                手动记一笔：已合并，或合并后发现的问题
   laoshi index [--rebuild [目录…]] [--prune]
                                本机记录的需求（需求插件据此找到所有需求）；索引里缺的需求用 --rebuild 补登
-  laoshi api <命令> …          给程序用的 JSON 输出（见 contracts/cli-json.md）
+  laoshi lessons [--draft]     反复出现的评审问题；--draft 写出项目规则草稿（.requirement-pipeline/rules-draft.md），人审核后落地
+  laoshi mcp [--read-only]     以 MCP 服务（stdio）提供需求列表、详情、文档、统计和操作，任何支持 MCP 的 agent 平台都能用
+  laoshi flow show [--type <类型>] [--profile <档位>]
+                               预览这个项目的需求会走哪些步骤（含配置的流程扩展和停下等人的地方）
+  laoshi eval [--case <用例>] [--compare <A>[,<A2>…] <B>[,<B2>…]] [--prompts <目录>]
+                               端到端评估（真实平台和 agent），结果写到 ./laoshi-eval-results/（见 evals/README.md）
+  laoshi eval-conversation [--scenario <剧本>]
+                               对话评估：一个 agent 扮演需求方，程序检查加评分 agent 打分
+  laoshi api <命令> …          给程序用的 JSON 输出（见 contracts/cli-json.md）；api serve 供插件常驻调用
+  laoshi prompts list|show|override|diff|rebase <文件>
+                               本机的提示词覆盖（prompts.local）：整份覆盖、按小节替换（.replace.md）或追加（.append.md）
   laoshi board [--port <端口>] [--repo <目录>] [--read-only] [--no-open]
                                在本机打开需求看板网页（查看所有需求、产物与待处理操作）
   laoshi plugin install [--yes] | status | remove
@@ -201,6 +211,24 @@ switch (command) {
     break;
   case "index":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "index-cmd.ts"), ...rest]) : 1;
+    break;
+  case "prompts":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "prompts-cmd.ts"), ...rest]) : 1;
+    break;
+  case "flow":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "flow.ts"), ...rest]) : 1;
+    break;
+  case "lessons":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "lessons-cmd.ts"), ...rest]) : 1;
+    break;
+  case "mcp":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "api.ts"), "mcp", ...rest]) : 1;
+    break;
+  case "eval":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "eval.ts"), ...rest]) : 1;
+    break;
+  case "eval-conversation":
+    code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "conversation-eval.ts"), ...rest]) : 1;
     break;
   case "api":
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "api.ts"), ...rest]) : 1;
