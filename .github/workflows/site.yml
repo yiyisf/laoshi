@@ -6,9 +6,9 @@ name: site
 on:
   push:
     branches: [main]
-    paths: ["site/**", "docs/**", "contracts/**", "CHANGELOG.md", "SCOPE.md", "adapters/dsh/README.md", "package.json", ".github/workflows/site.yml"]
+    paths: ["site/**", "docs/**", "contracts/**", "CHANGELOG.md", "SCOPE.md", "adapters/*/README.md", "package.json", ".github/workflows/site.yml"]
   pull_request:
-    paths: ["site/**", "docs/**", "contracts/**", "adapters/dsh/README.md", "CHANGELOG.md", "SCOPE.md", ".github/workflows/site.yml"]
+    paths: ["site/**", "docs/**", "contracts/**", "adapters/*/README.md", "CHANGELOG.md", "SCOPE.md", ".github/workflows/site.yml"]
   workflow_dispatch:
 
 permissions:

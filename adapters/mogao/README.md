@@ -24,7 +24,7 @@ node adapters/mogao/make-expert.mjs [--out <目录>]     # 默认 dist-expert/
 
 ## 在摸高上使用
 
-提交专家、第一次使用、项目接入、日常使用和配置见[在摸高上使用](../../docs/guide/在摸高上使用.md)。
+提交专家、第一次使用、项目接入、日常使用和配置见[在摸高上使用](../../site/install/mogao.md)。
 
 ## 端到端检查
 

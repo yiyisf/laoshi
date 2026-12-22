@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // laoshi on DeepSeek Harness (dsh), one machine: the same as `laoshi install --platform dsh`
-// (bin/install.mjs), kept so the intranet steps (docs/intranet/install-verify.md) stay the same.
+// (bin/install.mjs), kept so the offline install steps (site/install/offline.md, docs/maintainer/内网验证清单.md) keep working.
 //
 //   node adapters/dsh/intranet/install.mjs [--home <LAOSHI_HOME>] [--dsh-home <DSH_HOME>] [--profile web]
 //        [--dsh-bin <path to dsh's bin.js>] [--approvals ask|allow] [--skills-dir <dir>] [--dry-run]

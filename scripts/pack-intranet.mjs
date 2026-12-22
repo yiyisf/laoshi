@@ -35,7 +35,7 @@ const esbuild = path.join(dir, "node_modules", "@esbuild", `${values.platform}-$
 if (!fs.existsSync(esbuild)) throw new Error(`依赖里没有 ${values.platform}-${values.arch} 的 esbuild：tsx 在目标机器上无法运行`);
 fs.writeFileSync(
   path.join(dir, "BUILD.txt"),
-  [`laoshi ${version}`, `提交：${run("git", ["rev-parse", "HEAD"])}`, `目标：${values.platform}-${values.arch}，Node.js 22.19 或更新`, `打包时间：${new Date().toISOString()}`, "安装与验证：docs/intranet/install-verify.md", ""].join("\r\n"),
+  [`laoshi ${version}`, `提交：${run("git", ["rev-parse", "HEAD"])}`, `目标：${values.platform}-${values.arch}，Node.js 22.19 或更新`, `打包时间：${new Date().toISOString()}`, "安装：site/install/offline.md（或 https://yiyisf.github.io/laoshi/install/offline）", ""].join("\r\n"),
 );
 const out = path.resolve(values.out);
 fs.mkdirSync(out, { recursive: true });

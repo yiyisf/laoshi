@@ -154,7 +154,7 @@ const track = [
 
       <section class="blk" aria-label="数字">
         <div class="rk-bento">
-          <div class="rk-stat rk-span-3"><b>2</b><strong>个 agent 平台</strong><span>Paseo 和 DeepSeek Harness；平台差异都在适配器里</span></div>
+          <div class="rk-stat rk-span-3"><b>3</b><strong>个 agent 平台</strong><span>Paseo、DeepSeek Harness 和摸高；平台差异都在适配器里</span></div>
           <div class="rk-stat rk-span-3"><b>240+</b><strong>项自动化测试</strong><span>Linux 和 Windows 都通过才合并</span></div>
           <div class="rk-stat rk-span-3"><b>{{ n.adrs }}</b><strong>份设计决定记录</strong><span>每个关键取舍都写明原因</span></div>
           <div class="rk-stat rk-span-3"><b>5</b><strong>种需求类型</strong><span>新需求、小改动、缺陷、重构、评估</span></div>
@@ -164,7 +164,7 @@ const track = [
       <section class="blk latest">
         <span class="rk-eyebrow">Latest</span>
         <p>
-          最新版本 <code>{{ n.version }}</code>：从 paseo-req-kit 抽出的平台无关版本，支持 Paseo 和 DeepSeek Harness。
+          最新版本 <code>{{ n.version }}</code>：与平台无关的需求开发体系，支持 Paseo、DeepSeek Harness 和摸高。
           <a :href="withBase('/changelog')">看更新记录 →</a>
         </p>
       </section>

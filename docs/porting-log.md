@@ -4,7 +4,7 @@ laoshi 的核心来自 [paseo-req-kit](https://github.com/yiyisf/paseo-req-kit)�
 
 ## M1 导入（2026-11-01）
 
-- 来源：`yiyisf/paseo-req-kit` `a16e1e2`（1.15.0）。[计划](extraction/plan.md)和[资产清单](extraction/asset-inventory.md)写的是 1.13.0；导入时 req-kit 已到 1.15.0，所以按 1.15.0 导入，基线也按 1.15.0 记录。
+- 来源：`yiyisf/paseo-req-kit` `a16e1e2`（1.15.0）。[计划](archive/extraction/plan.md)和[资产清单](archive/extraction/asset-inventory.md)写的是 1.13.0；导入时 req-kit 已到 1.15.0，所以按 1.15.0 导入，基线也按 1.15.0 记录。
 - 提交：`M1（1/2）` 原样导入；`M1（2/2）` 把 Paseo 实现移到 `adapters/paseo/`，并按配置选择平台适配器。
 
 ### 路径对照
@@ -42,7 +42,7 @@ laoshi 的核心来自 [paseo-req-kit](https://github.com/yiyisf/paseo-req-kit)�
 | 内容 | req-kit 中的位置 |
 | --- | --- |
 | 安装、升级、一键安装 | `install.mjs`、`install.sh`、`install.ps1`、`bin/bootstrap.mjs` |
-| 文档站与 `req docs` | `site/`、`bin/req-docs.mjs`、`docs/guide/` |
+| 文档站与 `req docs` | `site/`、`bin/req-docs.mjs` |
 | Paseo 插件界面与 `req plugin` | `paseo-plugin/`、`bin/req-plugin.mjs`（属于 Paseo 适配器，届时放到 `adapters/paseo/`） |
 | 发布 | `scripts/release-media.mjs`、`.github/workflows/release.yml`、`CHANGELOG.md` |
 | req-kit 的设计决定 | `docs/adr/`（0001～0033）。代码注释里的"ADR 00xx"指的是 req-kit 的 ADR，不是 laoshi 的 |

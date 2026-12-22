@@ -1,7 +1,7 @@
 # 架构设计
 
 - 状态：提议（待团队评审）
-- 依据：[资产清单](../extraction/asset-inventory.md)、[ADR 0001](../adr/0001-new-repo-core-and-adapters.md)
+- 依据：[资产清单](../archive/extraction/asset-inventory.md)、[ADR 0001](../adr/0001-new-repo-core-and-adapters.md)
 
 ## 1. 目标与非目标
 
@@ -101,4 +101,4 @@ laoshi/
 
 - 声明式适配器（init-bootstrap.md）能覆盖多少平台，需要拿内部 agent 平台实际验证。
 - `pipeline.ts` 的 `flow` 是命令式的"循环 + 异常 + runtime 调用"，不是显式状态机。模式 B 打算复用现有的续跑机制而不是重写它，这个假设还没有验证（见 in-chat-orchestration.md §3）。
-- 实现顺序以 [抽取计划](../extraction/plan.md) 为准：先无头 CLI 运行时（模式 A 的适配器），再做模式 B。
+- 实现顺序以 [抽取计划](../archive/extraction/plan.md) 为准：先无头 CLI 运行时（模式 A 的适配器），再做模式 B。

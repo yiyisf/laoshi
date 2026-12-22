@@ -104,4 +104,4 @@ Pi 中写作 `/skill:laoshi`（安装 `paseo-req-kit` 2.0 薄分发包时亦兼�
 | 指定版本 | `npx -y @yiyi_zhang/laoshi@0.1.1 install --platform dsh` |
 | 已有程序目录（离线安装包、git 克隆） | `laoshi install --platform dsh`（即 `node bin/req.mjs install …`） |
 
-一步安装的选项：`--registry <地址>`（使用并保存这个 npm 源）、`--no-save-registry`（只这次用）、`--spec <包>`（安装哪个版本）。其余选项交给 `laoshi install`：`--platform`、`--home`、`--target`、`--force`、`--check`、`--dry-run`、`--uninstall`，以及 dsh 的 `--dsh-home`、`--profile`、`--dsh-bin`、`--approvals ask|allow`，说明见 [安装与升级](../guide/install#安装选项)。
+一步安装的选项：`--registry <地址>`（使用并保存这个 npm 源）、`--no-save-registry`（只这次用）、`--spec <包>`（安装哪个版本）。其余选项交给 `laoshi install`：`--platform`、`--home`、`--target`、`--force`、`--check`、`--dry-run`、`--uninstall`，以及 dsh 的 `--dsh-home`、`--profile`、`--dsh-bin`、`--approvals ask|allow`，说明见 [安装](/install/#安装选项)。

@@ -1,17 +1,7 @@
 # Generated from the repository's documents by scripts/sync-docs.mjs
-/guide/user.md
-/guide/install.md
-/guide/project.md
-/guide/maintainer.md
-/guide/walkthrough.md
-/guide/intranet.md
-/guide/dsh.md
-/guide/mogao.md
-/guide/cli.md
-/reference/design/
 /reference/contracts/
-/reference/adr/
 /reference/scope.md
+/maintainer/
 /changelog.md
 /.generated.json
 node_modules/

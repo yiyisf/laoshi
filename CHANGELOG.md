@@ -72,7 +72,6 @@ laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题
 - 直接升级：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`（公司内网镜像加 `--registry <地址>`；没有镜像时用 GitHub Release 上的 Windows 离线安装包），之后重启 Paseo 或 `dsh --profile web`。回到正式版：`laoshi upgrade 0.4.0`。
 - `decisions.tsv` 新增第 9 列 `principle`；已有的 8 列文件照常可读，agent 会在表头末尾补上这一列。
 - 配置新增可选项 `stepAgents`、`reviewPanel.risk`、`boardUrl`，扩展新增 `before`、`when`、`review`、`maxRounds`、`kind: "human"`；不写时行为与 0.4.0 相同。
->>>>>>> origin/main
 
 ## 0.4.0 - 2026-12-01
 

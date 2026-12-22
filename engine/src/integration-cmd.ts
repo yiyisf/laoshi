@@ -97,7 +97,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const config = loadConfig(configPath, target?.repo ?? cwd).config;
     if (config.integrations.length === 0) {
-      console.log("没有配置外部系统对接（integrations）。写法见 docs/guide/项目定制与运行规则.md 的“外部系统对接”。");
+      console.log("没有配置外部系统对接（integrations）。写法见 https://yiyisf.github.io/laoshi/customize/integrations（或 laoshi docs）。");
       return 0;
     }
     console.log("只显示将要执行的命令，不会真正调用。\n");

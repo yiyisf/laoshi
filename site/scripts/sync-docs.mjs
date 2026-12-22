@@ -1,6 +1,10 @@
-// Copies the repository's own documents into the site (docs/guide, docs/intranet,
-// some of docs/design, contracts, docs/adr, SCOPE.md, CHANGELOG.md) under English paths, rewriting their relative links: links to
-// another copied document become site links, links to anything else go to GitHub.
+// The user documentation (guide/, install/, customize/, reference/commands, reference/config …) is
+// written for the site and lives here in site/. This script copies the rest of the repository's
+// documents into the site under English paths:
+//   reference/    contracts, SCOPE.md
+//   maintainer/   docs/maintainer, docs/design, docs/adr, docs/roadmap.md, adapters/*/README.md
+// and rewrites their relative links: links to a copied document or to a page in site/ become site
+// links, links to anything else go to GitHub.
 // The copies are generated (see .gitignore); edit the originals.
 //
 //   node scripts/sync-docs.mjs          write the copies
@@ -13,24 +17,8 @@ const SITE = path.resolve(import.meta.dirname, "..");
 const REPO = path.resolve(SITE, "..");
 const GITHUB = "https://github.com/yiyisf/laoshi";
 
-/** Repository path → site page (without .md), with titles for the sidebar. */
+/** Repository path → site page (without .md). The sidebar is in .vitepress/config.mts. */
 export const PAGES = [
-  ["docs/guide/使用者指南.md", "guide/user"],
-  ["docs/guide/安装与升级.md", "guide/install"],
-  ["docs/guide/项目定制与运行规则.md", "guide/project"],
-  ["docs/guide/维护者指南.md", "guide/maintainer"],
-  ["docs/guide/真实环境走查.md", "guide/walkthrough"],
-  ["docs/intranet/install-verify.md", "guide/intranet"],
-  ["adapters/dsh/README.md", "guide/dsh"],
-  ["docs/guide/在摸高上使用.md", "guide/mogao"],
-  ["adapters/cli/README.md", "guide/cli"],
-  ["docs/design/cli-adapter.md", "reference/design/cli-adapter"],
-  ["docs/design/adapter-guide.md", "reference/design/adapter-guide"],
-  ["docs/design/architecture.md", "reference/design/architecture"],
-  ["docs/design/builtin-capabilities.md", "reference/design/builtin-capabilities"],
-  ["docs/design/platform-vocabulary.md", "reference/design/platform-vocabulary"],
-  ["docs/design/governance.md", "reference/design/governance"],
-  ["docs/design/compat-migration.md", "reference/design/compat-migration"],
   ["contracts/README.md", "reference/contracts/index"],
   ["contracts/spec.md", "reference/contracts/spec"],
   ["contracts/state.md", "reference/contracts/state"],
@@ -42,18 +30,29 @@ export const PAGES = [
   ["contracts/agent-runtime.md", "reference/contracts/agent-runtime"],
   ["contracts/usage-record.md", "reference/contracts/usage-record"],
   ["contracts/audit-event.md", "reference/contracts/audit-event"],
-  ["docs/adr/README.md", "reference/adr/index"],
   ["SCOPE.md", "reference/scope"],
+  ["docs/maintainer/维护者指南.md", "maintainer/index"],
+  ["docs/maintainer/真实环境走查.md", "maintainer/walkthrough"],
+  ["docs/maintainer/内网验证清单.md", "maintainer/intranet-verify"],
+  ["docs/roadmap.md", "maintainer/roadmap"],
+  ["adapters/dsh/README.md", "maintainer/adapters/dsh"],
+  ["adapters/mogao/README.md", "maintainer/adapters/mogao"],
+  ["adapters/cli/README.md", "maintainer/adapters/cli"],
+  ["docs/adr/README.md", "maintainer/adr/index"],
   ["CHANGELOG.md", "changelog"],
 ];
+for (const file of fs.readdirSync(path.join(REPO, "docs", "design")).sort()) {
+  if (file.endsWith(".md")) PAGES.push([`docs/design/${file}`, `maintainer/design/${file.replace(/\.md$/, "")}`]);
+}
 for (const file of fs.readdirSync(path.join(REPO, "docs", "adr")).sort()) {
-  if (/^\d{4}-.*\.md$/.test(file)) PAGES.push([`docs/adr/${file}`, `reference/adr/${file.replace(/\.md$/, "")}`]);
+  if (/^\d{4}-.*\.md$/.test(file)) PAGES.push([`docs/adr/${file}`, `maintainer/adr/${file.replace(/\.md$/, "")}`]);
 }
 
 const bySource = new Map(PAGES.map(([src, page]) => [src, page]));
 const DIR_INDEX = new Map([
   ["contracts", "reference/contracts/index"],
-  ["docs/adr", "reference/adr/index"],
+  ["docs/adr", "maintainer/adr/index"],
+  ["docs/maintainer", "maintainer/index"],
 ]);
 
 const problems = [];
@@ -64,7 +63,9 @@ function rewriteLink(sourceFile, target) {
   const anchor = hash ? `#${hash}` : "";
   const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(sourceFile), decodeURIComponent(rawPath)));
   const clean = resolved.replace(/\/$/, "");
-  const page = bySource.get(clean) ?? DIR_INDEX.get(clean);
+  // A page written for the site: site/install/offline.md → install/offline.
+  const sitePage = /^site\/(?!scripts\/|public\/|node_modules\/|\.)(.+)\.md$/.exec(clean)?.[1];
+  const page = bySource.get(clean) ?? DIR_INDEX.get(clean) ?? (sitePage && fs.existsSync(path.join(REPO, clean)) ? sitePage : undefined);
   const from = bySource.get(sourceFile);
   if (page) {
     let rel = path.posix.relative(path.posix.dirname(from), page);

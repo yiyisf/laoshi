@@ -1,6 +1,6 @@
 # laoshi 是什么
 
-laoshi 是运行在 agent 平台（[Paseo](https://paseo.sh)、DeepSeek Harness）上的一套**需求开发体系**。它帮助非专职开发、但有一定技术背景的同事——测试、产品经理、项目经理——把一个需求从"我想要……"推进到"可以验收"：
+laoshi 是运行在 agent 平台（[Paseo](https://paseo.sh)、DeepSeek Harness、摸高）上的一套**需求开发体系**。它帮助非专职开发、但有一定技术背景的同事——测试、产品经理、项目经理——把一个需求从"我想要……"推进到"可以验收"：
 
 - 你在平台的对话里输入 `/laoshi` 和一句话，AI 用访谈的方式和你把需求谈清楚，写成一份需求说明（`spec.md`）请你确认。
 - 确认后，一组 AI agent 在后台依次完成方案设计、方案审核、代码实现、代码评审、服务启动、功能验证、缺陷修复和完成报告。
@@ -37,9 +37,16 @@ laoshi 是运行在 agent 平台（[Paseo](https://paseo.sh)、DeepSeek Harness�
 
 | 项目 | 要求 |
 | --- | --- |
-| 平台 | Paseo 0.11（daemon 在运行；网页版或桌面版都可以），或 DeepSeek Harness（装上 laoshi 的 dsh 插件） |
+| 平台 | Paseo 0.11–0.22（daemon 在运行；网页版、桌面版都可以），DeepSeek Harness 0.2.x，或摸高（以专家形式使用，见[在摸高上使用](/install/mogao)） |
 | Node.js | 22.19 或更新 |
 | 系统 | macOS、Linux、Windows（Windows 上只用 cmd 或 Git Bash，不需要 PowerShell） |
-| 模型 | Paseo：Claude Code、Codex、OpenCode、Pi 中至少一种，已在 Paseo 中登录；dsh：对话用的模型，各角色也可以各用一个 dsh 中的模型 |
+| 模型 | Paseo：Claude Code、Codex、OpenCode、Pi 中至少一种，已在 Paseo 中登录；dsh、摸高：对话用的模型（dsh 上各角色也可以各用一个模型） |
 
-下一步：[快速开始](./getting-started)。
+## 从哪里开始
+
+<DocCards :items="[
+  { title: '快速开始', text: '从安装到第一个需求，大约 15 分钟', link: '/guide/getting-started' },
+  { title: '提出需求', text: '提需求的测试、产品、项目经理从这里开始', link: '/guide/request' },
+  { title: '安装', text: '负责安装的开发同事从这里开始', link: '/install/' },
+  { title: '项目接入与配置', text: '为项目接入 laoshi，按团队需要定制', link: '/customize/' },
+]" />

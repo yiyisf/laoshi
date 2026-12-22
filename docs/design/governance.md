@@ -1,7 +1,7 @@
 # 组织治理与流程合规设计（P2：0.4 只报告版 → 0.5+ 演进）
 
 - 状态：待评审（0.4 实施前置设计）
-- 依据：[Roadmap 第 4.2、5 节](../roadmap.md#42-管理方团队负责人技术领导质量负责人-04p2重点)、[ADR 0004](../adr/0004-external-contracts-stay-stable.md)、[ADR 0007](../adr/0007-one-install-many-repos.md)、[ADR 0008](../adr/0008-capability-sources-and-platform-plugin.md)
+- 依据：[Roadmap](../roadmap.md) 第 4.2、5 节、[ADR 0004](../adr/0004-external-contracts-stay-stable.md)、[ADR 0007](../adr/0007-one-install-many-repos.md)、[ADR 0008](../adr/0008-capability-sources-and-platform-plugin.md)
 - 覆盖范围：`G1` 流程合规审计、`G2` 组织策略、`G3` 合规与效能报告页、`G4` 团队汇总第一步、`G5` 安全事件汇总
 
 ---

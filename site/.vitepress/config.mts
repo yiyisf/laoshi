@@ -2,24 +2,45 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
+import cjkFriendly from "markdown-it-cjk-friendly";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const version: string = JSON.parse(fs.readFileSync(path.join(REPO, "package.json"), "utf8")).version;
 
-/** ADR pages for the sidebar, titled by their first heading ("0018 可选：…"). */
-function adrItems() {
-  const dir = path.join(REPO, "docs", "adr");
+/** Sidebar items for the documents in a repository directory, titled by their first heading. */
+function dirItems(dir: string, pattern: RegExp, base: string) {
   return fs
-    .readdirSync(dir)
-    .filter((f) => /^\d{4}-.*\.md$/.test(f))
+    .readdirSync(path.join(REPO, dir))
+    .filter((f) => pattern.test(f))
     .sort()
     .map((f) => {
-      const title = /^#\s+(.+)$/m.exec(fs.readFileSync(path.join(dir, f), "utf8"))?.[1] ?? f;
-      return { text: title, link: `/reference/adr/${f.replace(/\.md$/, "")}` };
+      const title = /^#\s+(.+)$/m.exec(fs.readFileSync(path.join(REPO, dir, f), "utf8"))?.[1] ?? f;
+      return { text: title, link: `${base}/${f.replace(/\.md$/, "")}` };
     });
 }
+const adrItems = () => dirItems("docs/adr", /^\d{4}-.*\.md$/, "/maintainer/adr");
+const designItems = () => dirItems("docs/design", /\.md$/, "/maintainer/design");
 
 const base = process.env.BASE_URL ?? "/";
+
+/** Old addresses (earlier site layouts) → current pages; written as redirect pages at build time. */
+function redirects(): Record<string, string> {
+  const map: Record<string, string> = {
+    "guide/user": "guide/request",
+    "guide/install": "install/",
+    "guide/offline": "install/offline",
+    "guide/intranet": "install/offline",
+    "guide/dsh": "install/dsh",
+    "guide/mogao": "install/mogao",
+    "guide/cli": "maintainer/adapters/cli",
+    "guide/project": "customize/",
+    "guide/maintainer": "maintainer/",
+    "guide/walkthrough": "maintainer/walkthrough",
+    "reference/adr/index": "maintainer/adr/",
+  };
+  for (const item of [...adrItems(), ...designItems()]) map[item.link.slice(1).replace("maintainer/", "reference/")] = item.link.slice(1);
+  return map;
+}
 
 /** Numbers for the home page, read from the repository so they stay true. */
 function homeNumbers() {
@@ -48,17 +69,32 @@ export default defineConfig({
     ["meta", { property: "og:title", content: "laoshi：从一句需求，到可验收的功能" }],
     ["meta", { property: "og:description", content: "在 agent 平台中用对话对齐需求，由一组 AI agent 在后台完成设计、实现、评审和验证。" }],
   ],
+  buildEnd({ outDir }) {
+    for (const [from, to] of Object.entries(redirects())) {
+      const file = path.join(outDir, `${from}.html`);
+      if (fs.existsSync(file)) continue;
+      const target = `${base}${to}`;
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `<!doctype html><meta charset="utf-8"><title>页面已移动</title><meta http-equiv="refresh" content="0; url=${target}"><link rel="canonical" href="${target}"><script>location.replace(${JSON.stringify(target)} + location.hash)</script><p>页面已移动到 <a href="${target}">${target}</a>。</p>\n`);
+    }
+  },
   markdown: {
     lineNumbers: false,
+    // CommonMark does not treat **…** next to Chinese punctuation (点**"审查"**按钮) as bold.
+    config: (md) => {
+      md.use(cjkFriendly);
+    },
   },
   themeConfig: {
     rk: homeNumbers(),
     logo: { light: "/logo-light.svg", dark: "/logo.svg", alt: "laoshi" },
     siteTitle: "laoshi",
     nav: [
-      { text: "指南", link: "/guide/", activeMatch: "^/guide/" },
+      { text: "使用指南", link: "/guide/", activeMatch: "^/guide/" },
+      { text: "安装部署", link: "/install/", activeMatch: "^/install/" },
+      { text: "项目定制", link: "/customize/", activeMatch: "^/customize/" },
       { text: "参考", link: "/reference/commands", activeMatch: "^/reference/" },
-      { text: "更新记录", link: "/changelog" },
+      { text: "维护", link: "/maintainer/", activeMatch: "^/maintainer/" },
       {
         text: `v${version}`,
         items: [
@@ -71,7 +107,7 @@ export default defineConfig({
     sidebar: {
       "/guide/": [
         {
-          text: "开始",
+          text: "入门",
           items: [
             { text: "laoshi 是什么", link: "/guide/" },
             { text: "快速开始", link: "/guide/getting-started" },
@@ -79,23 +115,77 @@ export default defineConfig({
           ],
         },
         {
-          text: "使用",
+          text: "日常使用",
           items: [
-            { text: "使用者指南", link: "/guide/user" },
+            { text: "提出需求", link: "/guide/request" },
+            { text: "跟进进度", link: "/guide/progress" },
+            { text: "确认方案与原型审查", link: "/guide/design-approval" },
             { text: "分阶段执行与提测", link: "/guide/phases" },
+            { text: "验收", link: "/guide/acceptance" },
+            { text: "代码审查", link: "/guide/code-review" },
+            { text: "需求看板", link: "/guide/board" },
+          ],
+        },
+      ],
+      "/install/": [
+        {
+          text: "安装",
+          items: [
+            { text: "安装", link: "/install/" },
+            { text: "配置模型", link: "/install/models" },
+            { text: "体检、升级与卸载", link: "/install/upgrade" },
+            { text: "离线安装", link: "/install/offline" },
+            { text: "从 paseo-req-kit 迁移", link: "/install/migrate" },
+            { text: "安全须知", link: "/install/security" },
           ],
         },
         {
-          text: "安装与维护",
+          text: "平台",
           items: [
-            { text: "安装与升级", link: "/guide/install" },
-            { text: "在 DeepSeek Harness 上使用", link: "/guide/dsh" },
-            { text: "在摸高上使用", link: "/guide/mogao" },
-            { text: "只用命令行 agent", link: "/guide/cli" },
-            { text: "内网安装与验证", link: "/guide/intranet" },
-            { text: "项目定制与运行规则", link: "/guide/project" },
-            { text: "维护者指南", link: "/guide/maintainer" },
-            { text: "真实环境走查清单", link: "/guide/walkthrough" },
+            { text: "Paseo", link: "/install/paseo" },
+            { text: "DeepSeek Harness", link: "/install/dsh" },
+            { text: "摸高", link: "/install/mogao" },
+          ],
+        },
+      ],
+      "/customize/": [
+        {
+          text: "开始",
+          items: [{ text: "项目接入与配置", link: "/customize/" }],
+        },
+        {
+          text: "流程",
+          items: [
+            { text: "档位与需求类型", link: "/customize/profiles" },
+            { text: "工作区与分支", link: "/customize/workspaces" },
+            { text: "执行方式", link: "/customize/execution" },
+            { text: "关联仓库与联合需求", link: "/customize/multi-repo" },
+            { text: "流程扩展", link: "/customize/extensions" },
+          ],
+        },
+        {
+          text: "质量",
+          items: [
+            { text: "质量门与代码检查", link: "/customize/quality" },
+            { text: "评审与方案确认", link: "/customize/review" },
+            { text: "安全护栏", link: "/customize/guards" },
+          ],
+        },
+        {
+          text: "运行",
+          items: [
+            { text: "环境准备与服务", link: "/customize/services" },
+            { text: "可靠性与自动恢复", link: "/customize/reliability" },
+            { text: "用量、预算与统计", link: "/customize/usage" },
+          ],
+        },
+        {
+          text: "团队与集成",
+          items: [
+            { text: "团队配置", link: "/customize/team" },
+            { text: "通知与需求总览", link: "/customize/notifications" },
+            { text: "对接需求管理系统", link: "/customize/integrations" },
+            { text: "从卡片开始与接单器", link: "/customize/cards" },
           ],
         },
       ],
@@ -105,6 +195,7 @@ export default defineConfig({
           items: [
             { text: "命令", link: "/reference/commands" },
             { text: "配置项", link: "/reference/config" },
+            { text: "功能目录与运行时文件", link: "/reference/files" },
             { text: "范围与取舍", link: "/reference/scope" },
           ],
         },
@@ -125,23 +216,31 @@ export default defineConfig({
             { text: "合规与安全审计事件", link: "/reference/contracts/audit-event" },
           ],
         },
+      ],
+      "/maintainer/": [
         {
-          text: "设计",
-          collapsed: true,
+          text: "维护",
           items: [
-            { text: "架构", link: "/reference/design/architecture" },
-            { text: "平台用词", link: "/reference/design/platform-vocabulary" },
-            { text: "内置能力", link: "/reference/design/builtin-capabilities" },
-            { text: "编写平台适配器", link: "/reference/design/adapter-guide" },
-            { text: "命令行 agent 适配器", link: "/reference/design/cli-adapter" },
-            { text: "组织治理（0.4）", link: "/reference/design/governance" },
-            { text: "兼容与迁移（1.x → laoshi）", link: "/reference/design/compat-migration" },
+            { text: "维护者指南", link: "/maintainer/" },
+            { text: "真实环境走查", link: "/maintainer/walkthrough" },
+            { text: "内网验证清单", link: "/maintainer/intranet-verify" },
+            { text: "后续规划", link: "/maintainer/roadmap" },
           ],
         },
         {
+          text: "平台适配器",
+          collapsed: true,
+          items: [
+            { text: "dsh 适配器", link: "/maintainer/adapters/dsh" },
+            { text: "摸高适配器", link: "/maintainer/adapters/mogao" },
+            { text: "命令行 agent 适配器（已冻结）", link: "/maintainer/adapters/cli" },
+          ],
+        },
+        { text: "设计", collapsed: true, items: designItems() },
+        {
           text: "设计决定（ADR）",
           collapsed: true,
-          items: [{ text: "总览", link: "/reference/adr/" }, ...adrItems()],
+          items: [{ text: "总览", link: "/maintainer/adr/" }, ...adrItems()],
         },
       ],
     },

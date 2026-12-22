@@ -16,7 +16,7 @@
 
 | 字段 | 说明 |
 | --- | --- |
-| `platform.adapter` | 流水线运行在哪个平台：`paseo`（默认）或 `dsh`。`laoshi install --platform` 写入 |
+| `platform.adapter` | 流水线运行在哪个平台：`paseo`（默认）、`dsh`、`mogao` 或 `cli`（已冻结）。`laoshi install --platform` 写入 |
 | `platform.<平台>` | 这个平台自己的设置，例如 dsh 的 `home`（`DSH_HOME`）、`profile`；安装器按安装选项写入 |
 | `user` | 写进使用记录和通知事件的使用者名称（可选；环境变量 `LAOSHI_USER` 优先，都没有时用系统的用户名） |
 
@@ -45,7 +45,7 @@
 | `defaultProfile` | `standard` | 需求说明没写档位时用的档位 |
 | `profiles.<档位>.rounds` | 快速 1/1/1，标准 2/3/3 | 方案审核、代码评审、缺陷修复的最多轮数 |
 | `profiles.<档位>.serviceStart` | 快速 false，标准 true | 是否做服务启动验证 |
-| `phases` | 连续 | 执行方式和测试阶段的选项，见 [分阶段执行与提测](/guide/phases) |
+| `phases` | 连续 | 执行方式和测试阶段的选项，见 [执行方式](/customize/execution) |
 | `specReview` | `standard` | 确认前独立审阅需求说明：`standard`（标准档）、`always`、`off` |
 | `designProposals` | 关闭 | `{"enabled": true}`：方案设计前由几个 agent 并行各提一份方案 |
 | `reviewPanel` | 关闭 | 评审小组：首轮方案审核和代码评审由多位成员并行评审，再由 reviewer 核实汇总 |
@@ -58,7 +58,7 @@
 
 ## 质量与范围
 
-通常写在项目配置 `.laoshi.json` 中，见 [项目定制与运行规则](/guide/project)。
+通常写在项目配置 `.laoshi.json` 中，见 [质量门与代码检查](/customize/quality)。
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
@@ -109,7 +109,7 @@
 
 ## 组织治理策略（0.4，仅限本机或团队配置）
 
-`policy` 属于安装级 / 团队级基线（不允许项目 `.laoshi.json` 覆盖）。0.4 仅支持只报告模式，不会阻断流水线或让 `laoshi doctor` 失败；审计记录说明见 [合规与安全审计事件](/reference/contracts/audit-event) 与 [组织治理设计](/reference/design/governance)。
+`policy` 属于安装级 / 团队级基线（不允许项目 `.laoshi.json` 覆盖）。0.4 仅支持只报告模式，不会阻断流水线或让 `laoshi doctor` 失败；审计记录说明见 [合规与安全审计事件](/reference/contracts/audit-event) 与 [组织治理设计](/maintainer/design/governance)。
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
