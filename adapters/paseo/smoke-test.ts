@@ -6,7 +6,7 @@
 //   npm run smoke -- detach-start                 start a background heartbeat (run from a Paseo chat)
 //   npm run smoke -- detach-check                 is that heartbeat still alive?
 //
-// See docs/guide/安装与升级.md, "冒烟测试", for when to run each one.
+// See site/install/upgrade.md, "冒烟测试", for when to run each one.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";

@@ -77,5 +77,5 @@
 ## 影响
 
 - [adapter-guide](../design/adapter-guide.md) 的适配器形状增加 `plugin` 一项，能力声明增加来源；[architecture](../design/architecture.md) 的运行时层负责按来源选择，核心增加内置能力。
-- [plan](../extraction/plan.md) 新增 dsh 适配器里程碑，内置能力并入 M2。
+- [plan](../archive/extraction/plan.md) 新增 dsh 适配器里程碑，内置能力并入 M2。
 - 契约修订（决定 5）属于格式变更，按 [contracts/agent-runtime.md](../../contracts/agent-runtime.md) 末尾的规则，与实现、迁移和 CHANGELOG 一起提交。

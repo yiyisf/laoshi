@@ -56,4 +56,4 @@
 | `phases.verify.defects` | `fix` | `fix` / `handback` / `report` |
 | `phases.verify.serviceStart` | `null` | 测试阶段是否做服务启动验证；`null` 按档位 |
 
-设计决定见 paseo-req-kit 的 [ADR 0022](https://github.com/yiyisf/paseo-req-kit/blob/main/docs/adr/0022-develop-and-verify-phases.md)。
+完整的配置说明见[执行方式](/customize/execution)。

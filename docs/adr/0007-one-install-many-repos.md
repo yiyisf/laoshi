@@ -51,7 +51,7 @@ laoshi 要服务多套代码库，**不能每个代码库安装一次**；代码
 ## 影响
 
 - 解决计划待定项 4：锁定文件放安装根。
-- [architecture](../design/architecture.md) §5、§6，[init-bootstrap](../design/init-bootstrap.md) §6，[platform-discovery](../design/platform-discovery.md)，[plan](../extraction/plan.md) 随本 ADR 更新。
+- [architecture](../design/architecture.md) §5、§6，[init-bootstrap](../design/init-bootstrap.md) §6，[platform-discovery](../design/platform-discovery.md)，[plan](../archive/extraction/plan.md) 随本 ADR 更新。
 - 后续：`contracts/usage-record.md`、`notifier-event.md`、`cli-json.md` 新增 `repo`、`user` 字段；`contracts/state.md` 增加发起人；[compat-migration](../design/compat-migration.md) 的路径对照改为以 `LAOSHI_HOME` 为准；`laoshi-setup` 按决定 3 改造。
 
 ## 实现（M2c–0.3.1）

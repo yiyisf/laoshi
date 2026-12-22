@@ -1,6 +1,6 @@
 # 任务卡：每个角色做什么、怎么做、怎么算完成
 
-- 配套：[workstreams.md](workstreams.md)（角色、依赖、阶段门槛）、[plan.md](plan.md)（里程碑）、[ADR 0006](../adr/0006-deterministic-engine-platform-capabilities.md)
+- 配套：[workstreams.md](workstreams.md)（角色、依赖、阶段门槛）、[plan.md](plan.md)（里程碑）、[ADR 0006](../../adr/0006-deterministic-engine-platform-capabilities.md)
 - 说明：命令和文件名来自 req-kit 1.13 的真实内容（`package.json`、`evals/README.md`、`engine/test/`）。标"待 X 确认"的地方是现在还不知道的事实，不要猜。
 - 通用要求：每张卡的"怎么复核"由**另一位成员**执行一遍；产出里不放令牌、密码和内部地址。
 
@@ -10,7 +10,7 @@
 
 **目标**：用实验回答"引擎放哪、`wait` 怎么实现、HITL 怎么映射"，让 D 可以开工。
 
-**输入**：[platform-discovery.md](../design/platform-discovery.md)（实验 A、0、1、2a、2b、2c、3、4）。
+**输入**：[platform-discovery.md](../../design/platform-discovery.md)（实验 A、0、1、2a、2b、2c、3、4）。
 
 **做法**
 1. 在摸高平台的沙箱里新建空的临时目录，所有实验在里面做。每次命令的完整命令行、stdout、stderr、退出码原样存文件。
@@ -63,7 +63,7 @@
 
 **目标**：把核心搬进 laoshi，行为不变；然后把平台名拆出核心。
 
-**输入**：[asset-inventory.md](asset-inventory.md)、[architecture §5](../design/architecture.md)、B 的基线。
+**输入**：[asset-inventory.md](asset-inventory.md)、[architecture §5](../../design/architecture.md)、B 的基线。
 
 **做法（M1，先做）**
 1. 按资产清单搬运：方法类 skill 与原则、步骤提示词、`engine/src` 核心文件、`engine/test`、`evals/`。**文件路径和名字保持不变**。
@@ -73,7 +73,7 @@
 **做法（M2，M1 全绿之后）**
 1. `launch.ts`、`doctor.ts`、`configure.ts`、`factory.ts`：把"连 Paseo"的部分移进适配器；体检拆成通用和适配器两部分。
 2. 运行时层：适配器声明能力，未声明的能力统一返回 `null`，去掉各调用点自己的降级写法。
-3. 状态 v2 与迁移函数（见 [state-v2.md](../design/state-v2.md)），迁移要有测试；对外契约保持 `schema: 1`。
+3. 状态 v2 与迁移函数（见 [state-v2.md](../../design/state-v2.md)），迁移要有测试；对外契约保持 `schema: 1`。
 4. 平台词汇表先收敛 `messages.ts`、`launch.ts`、`control.ts`；加 CI 检查：核心目录里搜到平台名即失败。
 
 **产出**：搬运后的核心、适配器目录、迁移测试、CI 检查。
@@ -82,7 +82,7 @@
 
 **完成标准**：M1 和 M2 的完成标准（[plan.md](plan.md)）。
 
-**注意**：契约（`contracts/agent-runtime.md`）由 C 维护；D、E 提变更需求，不直接改。1.x 的缺陷修复按 [compat-migration §3](../design/compat-migration.md) 登记移植清单。
+**注意**：契约（`contracts/agent-runtime.md`）由 C 维护；D、E 提变更需求，不直接改。1.x 的缺陷修复按 [compat-migration §3](../../design/compat-migration.md) 登记移植清单。
 
 ---
 
@@ -93,7 +93,7 @@
 **前置**：G0（A 的报告里引擎位置、状态来源、HITL 语义有答案）。
 
 **做法**
-1. 把 A 的答案填进 [internal-platform-adapter.md](../design/internal-platform-adapter.md) 的 §2、§3、§6，更新映射表；删掉已被事实否定的推测。
+1. 把 A 的答案填进 [internal-platform-adapter.md](../../design/internal-platform-adapter.md) 的 §2、§3、§6，更新映射表；删掉已被事实否定的推测。
 2. 决定 HITL 处理方式（该文档 §4 的方式 A 或 B）。
 3. 实现必需能力：`startAgent`、`StepAgent.wait`（轮询状态，映射到 `idle / error / permission / timeout`）、`attachAgent`、`notifyAgent`、`interruptAgent`、`verifyOrigin`；没有的能力按契约降级，不要在适配器里伪造。长提示词用文件传参，凭据只走环境变量。
 4. 用 A 的原始输出做**假命令行**脚本重放，写适配器单元测试。
@@ -116,7 +116,7 @@
 **目标**：做出"任何适配器都要通过"的一致性测试套件，以及第二个非 Paseo 适配器。
 
 **做法**
-1. 从 `engine/test/pipeline.test.ts` 和 `engine/test/fake-runtime.ts` 抽出编排期望，做成 `runConformance(adapter)`：按 [agent-runtime.md](../../contracts/agent-runtime.md) 的必需、可选、按需三级分别测试，并验证没有能力时的降级行为。
+1. 从 `engine/test/pipeline.test.ts` 和 `engine/test/fake-runtime.ts` 抽出编排期望，做成 `runConformance(adapter)`：按 [agent-runtime.md](../../../contracts/agent-runtime.md) 的必需、可选、按需三级分别测试，并验证没有能力时的降级行为。
 2. 用 Paseo 适配器先验证套件本身：Paseo 必须通过，且套件对故意做坏的假适配器要失败。
 3. 实现无头 CLI 运行时：每个步骤 agent 是一个编码 agent 命令行的子进程，`wait` 看进程退出和结果文件，通知写文件或走外部通知器。先用假命令行脚本做测试。
 4. 条件允许时用真实的 Pi 或 opencode 命令行跑一个 `evals/` 用例（能否使用以环境为准，待 B 确认）。

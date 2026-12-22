@@ -1,13 +1,13 @@
 # 工作流与分工（5~6 人小队）
 
-- 依据：[plan.md](plan.md)、[ADR 0006](../adr/0006-deterministic-engine-platform-capabilities.md)
+- 依据：[plan.md](plan.md)、[ADR 0006](../../adr/0006-deterministic-engine-platform-capabilities.md)
 - 这里只按**角色**划分，不写人名；谁担任由小队自己定。一人可兼两个轻量角色。
 
 ## 角色
 
 | 角色 | 负责 | 产出 | 依赖 |
 | --- | --- | --- | --- |
-| **A 平台摸底** | 在摸高平台上做[摸底清单](../design/platform-discovery.md)实验 0~4，外加"引擎能否在沙箱里跑"的实验 | `report.md` 与原始输出（脱敏） | 无，最先开始，1~2 小时 |
+| **A 平台摸底** | 在摸高平台上做[摸底清单](../../design/platform-discovery.md)实验 0~4，外加"引擎能否在沙箱里跑"的实验 | `report.md` 与原始输出（脱敏） | 无，最先开始，1~2 小时 |
 | **B 基线与环境** | 在能访问 npm 的环境里跑通 req-kit 1.13 的 `typecheck`、`npm test`、`evals`，记录基线 | `evals/baselines/1.13.0.md`、环境说明 | 无 |
 | **C 核心搬运与拆耦合** | M1、M2：搬核心、把 Paseo 实现移进适配器、状态 v2、词汇表、CI 平台名检查 | 回归与基线一致的核心 | B |
 | **D 内部平台适配器** | M4：依据 A 的结果手写适配器，探针与能力矩阵，一个端到端用例 | 适配器、能力矩阵、探针测试 | A，C（接口稳定后） |
@@ -33,7 +33,7 @@
 
 ## 门槛说明
 
-- **G0 不过**：回到 [ADR 0006](../adr/0006-deterministic-engine-platform-capabilities.md) 重新评估引擎位置与 `wait` 实现，D 暂停，C、E、F 继续。
+- **G0 不过**：回到 [ADR 0006](../../adr/0006-deterministic-engine-platform-capabilities.md) 重新评估引擎位置与 `wait` 实现，D 暂停，C、E、F 继续。
 - **G1 要求两个适配器**都通过同一套一致性测试，这是"通用"的证据。
 - **G2** 的口径要在阶段 0 由 F 确定，避免试用后再解释数据。
 
@@ -42,4 +42,4 @@
 - 契约（`contracts/agent-runtime.md`）由 C 维护，D、E 提变更需求，不直接改；契约变更同时更新两个适配器的测试。
 - 摸底原始输出先脱敏再放进仓库；令牌、内部地址不进仓库。
 - 每个角色的产出都带"怎么复核"：命令、期望结果。
-- 1.x 缺陷移植按 [compat-migration §3](../design/compat-migration.md) 登记。
+- 1.x 缺陷移植按 [compat-migration §3](../../design/compat-migration.md) 登记。

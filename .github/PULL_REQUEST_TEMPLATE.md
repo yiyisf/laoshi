@@ -14,5 +14,5 @@
 
 - [ ] `npm run typecheck`
 - [ ] `npm test`
-- [ ] 如涉及 `docs/guide/`、`contracts/`、`docs/adr/`：`node site/scripts/sync-docs.mjs --check`
+- [ ] 如涉及 `site/`、`contracts/`、`docs/`：`node site/scripts/sync-docs.mjs --check`
 - [ ] 如涉及依赖变更：确认 `package-lock.json` 中只包含公网 `https://registry.npmjs.org/` 地址

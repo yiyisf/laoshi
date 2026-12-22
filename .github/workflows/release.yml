@@ -7,7 +7,7 @@
 #   tagged in the same run, only after its tests pass (a failed run leaves no tag, so the same
 #   version is released once the fix is in). Development versions (x.y.z-dev) are never released.
 #
-# Setup once (docs/guide/维护者指南.md, "npm 发布的一次性设置"): the first publish needs an
+# Setup once (docs/maintainer/维护者指南.md, "npm 发布的一次性设置"): the first publish needs an
 # NPM_TOKEN secret (npm trusted publishing needs the package to exist); after that, add this
 # repository and this workflow file as a trusted publisher of the package and remove the token.
 name: release
@@ -138,7 +138,7 @@ jobs:
           ls -l package.tgz
       - name: Check the package as users install it
         run: node scripts/check-package.mjs --tgz package.tgz --require-docs
-      # For machines without any npm registry (docs/intranet/install-verify.md).
+      # For machines without any npm registry (site/install/offline.md).
       - name: Offline package for Windows
         run: |
           git config user.name "github-actions[bot]"
@@ -193,5 +193,5 @@ jobs:
       - name: Publish to npm failed
         if: ${{ steps.publish.outcome == 'failure' }}
         run: |
-          echo "::error::npm publish failed. The GitHub Release and its .tgz were created; install with npm i -g <the .tgz URL>. See docs/guide/维护者指南.md (npm 发布的一次性设置)."
+          echo "::error::npm publish failed. The GitHub Release and its .tgz were created; install with npm i -g <the .tgz URL>. See docs/maintainer/维护者指南.md (npm 发布的一次性设置)."
           exit 1

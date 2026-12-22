@@ -2,7 +2,7 @@
   "name": "laoshi-site",
   "private": true,
   "type": "module",
-  "description": "laoshi 产品站点（VitePress）。文档正文来自仓库的 docs/guide、contracts、docs/adr。",
+  "description": "laoshi 产品站点（VitePress）。使用文档写在 site/ 中；文件格式约定和维护者文档从仓库的 contracts、docs 同步。",
   "scripts": {
     "sync": "node scripts/sync-docs.mjs --check",
     "dev": "npm run sync && vitepress dev",
@@ -10,6 +10,7 @@
     "preview": "vitepress preview"
   },
   "devDependencies": {
+    "markdown-it-cjk-friendly": "^3.0.0",
     "vitepress": "1.6.3"
   }
 }

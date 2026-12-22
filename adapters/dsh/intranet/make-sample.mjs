@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A small sample repository for verifying laoshi on the intranet (docs/intranet/install-verify.md):
+// A small sample repository for verifying laoshi on the intranet (docs/maintainer/内网验证清单.md):
 // a git repo on main with a function and its tests, an HTTP service, .laoshi/services.json (a
 // setup command and the service) and .laoshi.json (the quality gate's check). Only needs Node.js and git.
 //
