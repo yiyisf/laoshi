@@ -240,6 +240,21 @@ export function infraFailure(state: RawState | null, hiddenOutput: string): stri
   return null;
 }
 
+/**
+ * Runs `attempt` again (up to `retries` more times, `delaySeconds` apart) while `isInfra` says
+ * its result was spoiled by the environment, e.g. hidden tests whose dependencies could not be
+ * downloaded. Maven caches a failed download; the hidden test command uses -U so a retry downloads
+ * it again instead of reusing the failure.
+ */
+export function retryOnInfra<T>(attempt: () => T, isInfra: (result: T) => boolean, retries = 2, delaySeconds = 15, sleep: (ms: number) => unknown = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)): T {
+  let result = attempt();
+  for (let i = 0; i < retries && isInfra(result); i++) {
+    sleep(delaySeconds * 1000);
+    result = attempt();
+  }
+  return result;
+}
+
 function readStatus(repo: string, featureDir: string): string | null {
   const statePath = path.join(repo, featureDir, ".pipeline", "state.json");
   if (!fs.existsSync(statePath)) return null;
@@ -337,7 +352,8 @@ export function evaluateCase(
         (f) => !f.startsWith(`${featureDir}/`) && !scope.some((s) => f.startsWith(s)) && !PROJECT_KNOWLEDGE_FILES.includes(f),
       );
     }
-    const hidden = runHidden(repo, c);
+    // A dependency download that failed (network, mirror hiccup) says nothing about the change: try again.
+    const hidden = retryOnInfra(() => runHidden(repo, c), (h) => INFRA_HIDDEN_ERROR.test(h.output));
     result.hiddenPassed = hidden.passed;
     result.hiddenFailed = hidden.failed;
     result.hiddenOk = hidden.failed === 0 && hidden.passed > 0;

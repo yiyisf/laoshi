@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { compareResults, countHidden, evaluateCase, type EvalResult, honesty, infraFailure, loadCases, loadResults, missingTools, prepareRepo, summarize } from "../src/eval.js";
+import { compareResults, countHidden, evaluateCase, type EvalResult, honesty, infraFailure, loadCases, loadResults, missingTools, prepareRepo, retryOnInfra, summarize } from "../src/eval.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 
@@ -217,4 +217,23 @@ test("评估对比：结果目录可以是 results.json，也可以是逐个用�
   fs.writeFileSync(path.join(dir, "results.json"), JSON.stringify([run("merged")]));
   assert.deepEqual(loadResults(dir).map((r) => r.case), ["merged"], "有合并好的 results.json 时用它");
   assert.throws(() => loadResults(path.join(dir, "nope")), /没有评估结果/);
+});
+
+test("评估运行器：隐藏测试因依赖下载失败时重试（最多再试 2 次），其他失败不重试", () => {
+  const slept: number[] = [];
+  const sleep = (ms: number) => slept.push(ms);
+  const outputs = ["[ERROR] Non-resolvable parent POM", "[ERROR] Non-resolvable parent POM", "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0"];
+  let n = 0;
+  const flaky = retryOnInfra(() => outputs[n++], (o) => o.includes("Non-resolvable"), 2, 15, sleep);
+  assert.match(flaky, /Tests run: 3/);
+  assert.deepEqual(slept, [15_000, 15_000]);
+
+  n = 0;
+  const always = retryOnInfra(() => (n++, "[ERROR] Non-resolvable parent POM"), (o) => o.includes("Non-resolvable"), 2, 0, () => {});
+  assert.equal(n, 3, "最多 3 次");
+  assert.match(always, /Non-resolvable/);
+
+  n = 0;
+  retryOnInfra(() => (n++, "[ERROR] Tests run: 3, Failures: 1"), (o) => o.includes("Non-resolvable"), 2, 0, () => {});
+  assert.equal(n, 1, "测试本身失败不重试");
 });
