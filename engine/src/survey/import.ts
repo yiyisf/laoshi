@@ -119,11 +119,11 @@ export function readDefects(file: string, options: ImportOptions = {}): DefectTa
   if (options.env) {
     if (columns.env === undefined) throw new Error("表格中没有环境列，不能用 --env");
     kept = rows.filter((r) => at(r, "env") === options.env);
-    scope = `环境为“${options.env}”`;
+    scope = `环境“${options.env}”`;
   } else if (options.allEnv) scope = "全部环境";
   else if (columns.env !== undefined) {
     kept = rows.filter((r) => PRODUCTION.test(at(r, "env")) && !NOT_PRODUCTION.test(at(r, "env")));
-    scope = "生产环境发现的";
+    scope = "生产环境";
   }
   if (kept.length === 0) {
     const values = [...new Set(rows.map((r) => at(r, "env")))].filter(Boolean).slice(0, 10);

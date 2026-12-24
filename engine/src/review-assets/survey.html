@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>系统盘点</title>
+<link rel="stylesheet" href="rk-tokens.css">
+<link rel="stylesheet" href="rk.css">
+<link rel="stylesheet" href="survey.css">
+<script src="rk-icons.js"></script>
+</head>
+<body>
+<header class="rk-top">
+  <span class="rk-top__title" id="heading">系统盘点</span>
+  <span class="rk-top__spacer"></span>
+  <span class="rk-cap" id="progress"></span>
+  <button class="rk-btn rk-btn--ghost rk-btn--sm" type="button" data-rk-theme title="切换深浅色" aria-label="切换深浅色"><svg class="ic" data-i="sun"></svg></button>
+</header>
+<div class="sv-layout">
+  <nav class="rk-side" id="nav" aria-label="缺陷"></nav>
+  <main class="rk-main" id="evidence"></main>
+  <section class="sv-form" id="form" aria-label="回答"></section>
+</div>
+<footer class="rk-decide">
+  <div class="rk-decide__in">
+    <div class="rk-decide__sum"><b id="source"></b><span class="rk-cap" id="source-sub"></span></div>
+    <div class="rk-decide__acts">
+      <button class="rk-btn" id="close" type="button">结束并关闭</button>
+      <button class="rk-btn rk-btn--primary" id="save" type="button">保存，看下一条</button>
+    </div>
+  </div>
+</footer>
+<div class="rk-toast" id="toast" role="status" hidden></div>
+<script src="survey.js"></script>
+</body>
+</html>

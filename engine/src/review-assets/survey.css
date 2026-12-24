@@ -1,0 +1,26 @@
+/* The survey pages (laoshi survey label / confirm): only what the design system (rk.css) does not cover. */
+.sv-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr) 400px; gap: var(--rk-space-6); max-width: 1560px; margin: 0 auto; padding: var(--rk-space-6) 16px 120px; box-sizing: border-box; }
+.sv-form { display: flex; flex-direction: column; gap: var(--rk-space-4); min-width: 0; }
+.sv-q { display: flex; flex-direction: column; gap: 6px; padding-bottom: var(--rk-space-3); border-bottom: 1px solid var(--rk-border-subtle); }
+.sv-q b { font-weight: 600; }
+.sv-q .rk-seg { align-self: flex-start; }
+.sv-model { padding: 8px 10px; border-radius: var(--rk-radius-md); background: var(--rk-ai-tint); font-size: 13px; line-height: 20px; }
+.sv-seg { margin: 0; font: 12.5px/20px var(--rk-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sv-seg--text { font: 14px/24px var(--rk-font-sans); }
+.sv-seg .add { background: var(--rk-success-tint); }
+.sv-seg .del { background: var(--rk-failed-tint); }
+.sv-seg mark { background: var(--rk-brand-tint); color: inherit; box-shadow: 0 0 0 1px var(--rk-brand-edge); }
+.sv-pick { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 20px; }
+.sv-pick span { overflow-wrap: anywhere; }
+.sv-form .rk-input { width: 100%; }
+.sv-form textarea.rk-input { height: 64px; padding: 8px 12px; resize: vertical; }
+.rk-side a .n { flex: none; }
+.rk-head .rk-code { align-self: flex-start; }
+.rk-side a:focus-visible { outline: 2px solid var(--rk-focus-ring); }
+@media (min-width: 1101px) {
+  .sv-form { position: sticky; top: 64px; align-self: start; max-height: calc(100vh - 170px); overflow-y: auto; }
+}
+@media (max-width: 1100px) {
+  .sv-layout { grid-template-columns: minmax(0, 1fr); }
+  .rk-side { position: static; max-height: 180px; }
+}
