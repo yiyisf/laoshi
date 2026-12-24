@@ -4,6 +4,7 @@
 //   laoshi survey check   [--repo <dir>…]                    how far the codebase fits the method (fit.md)
 //   laoshi survey import  <缺陷.csv> [--requirements <csv|dir>] [--column "标题=概要"…] [--limit 50]
 //                         [--env <取值> | --all-env] [--yes]  read the defect table
+//   laoshi survey trace   [--ignore <提交号>…]                 find the commits behind each defect (evidence/)
 //
 // Data: <install root>/survey/<codebase>/ (store.ts).
 
@@ -15,7 +16,9 @@ import { loadConfig, resolveRelatedRepo } from "../config.js";
 import { defaultConfigPath, kitHome } from "../locations.js";
 import { checkMachine, checkRepo, fitMarkdown, fitText } from "./fit.js";
 import { type Field, FIELD_NAMES, readDefects, readRequirements } from "./import.js";
-import { files, LEGACY_DAYS, openRepos, readJson, type Requirement, type Survey, surveyDir, type SurveyRepo, writeFile, writeJson } from "./store.js";
+import { type Defect, files, LEGACY_DAYS, openRepos, readJson, readSurvey, type Requirement, type Survey, surveyDir, type SurveyRepo, writeFile, writeJson } from "./store.js";
+import { loadHistories, type Trace } from "./trace.js";
+import { traceAll } from "./work.js";
 
 const say = (text = "") => console.log(text);
 const next = (text: string) => say(`\n下一步：${text}`);
@@ -151,10 +154,37 @@ async function importTable(repos: SurveyRepo[], file: string | undefined, flags:
   return 0;
 }
 
+function trace(root: string, ignore: string[]): number {
+  const dir = surveyDir(root);
+  const f = files(dir);
+  const survey = readSurvey(dir);
+  if (ignore.length > 0) {
+    survey.ignoreCommits = [...new Set([...survey.ignoreCommits, ...ignore])];
+    writeJson(f.survey, survey);
+  }
+  const defects = readJson<Defect[]>(f.defects) ?? [];
+  say(`读取提交历史……`);
+  const histories = loadHistories(survey);
+  for (const c of survey.ignoreCommits) if (!histories.some((h) => h.history.some((x) => x.hash.startsWith(c)))) say(`注意：--ignore ${c} 在仓库中找不到，已忽略。`);
+  const traces = traceAll(dir, defects, histories);
+  const n = (test: (t: Trace) => boolean) => traces.filter(test).length;
+  const total = traces.length;
+  const sure = (t: Trace) => t.fixes.length > 0 && t.fixes.every((x) => x.how !== "guess");
+  say(`\n共 ${total} 条缺陷：`);
+  say(`  修复提交：确定 ${n(sure)}/${total}，推测 ${n((t) => t.fixes.length > 0 && !sure(t))}/${total}，没有找到 ${n((t) => t.fixes.length === 0)}/${total}`);
+  say(`  引入提交：可能由改动过的行追到 ${n((t) => t.introducing[0]?.how === "changed")}/${total}，修复只新增代码、把握较小 ${n((t) => t.introducing[0]?.how === "nearby")}/${total}，没有 ${n((t) => t.introducing.length === 0)}/${total}`);
+  say(`  需求原文：有 ${n((t) => t.requirements.length > 0)}/${total}`);
+  say(`  引入时期初判：近期变更 ${n((t) => t.era === "近期变更")}，历史遗留 ${n((t) => t.era === "历史遗留")}，无法判断 ${n((t) => t.era === "无法判断")}`);
+  say(`证据包：${f.evidence}`);
+  next("laoshi survey label");
+  return 0;
+}
+
 const USAGE = `用法（在业务系统的仓库中运行，数据只留在本机）：
   laoshi survey check                      检查这个系统是否适合盘点
   laoshi survey import <缺陷.csv> [--requirements <需求.csv 或目录>] [--column "标题=概要"] [--limit 50] [--env <取值> | --all-env] [--yes]
-                                           导入缺陷表格`;
+                                           导入缺陷表格
+  laoshi survey trace [--ignore <提交号>]   追溯修复和引入的提交，生成证据包；--ignore 跳过批量格式化的提交`;
 
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -167,6 +197,7 @@ async function main(argv: string[]): Promise<number> {
       limit: { type: "string" },
       env: { type: "string" },
       "all-env": { type: "boolean", default: false },
+      ignore: { type: "string", multiple: true },
       yes: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -182,6 +213,8 @@ async function main(argv: string[]): Promise<number> {
       return check(repos);
     case "import":
       return importTable(repos, args[0], { requirements: values.requirements, column: values.column, limit: values.limit, env: values.env, allEnv: values["all-env"], yes: values.yes });
+    case "trace":
+      return trace(repos[0].root, values.ignore ?? []);
     default:
       console.error(`没有 survey ${command} 这个命令。\n${USAGE}`);
       return 1;

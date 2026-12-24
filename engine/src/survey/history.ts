@@ -49,16 +49,19 @@ export function massChanges(history: Commit[]): Commit[] {
   return history.filter((c) => c.files.length - c.added >= 200);
 }
 
-/** Whether a text names a tracker number: not as part of a longer one, and short plain numbers only after a "#", "bug" or the like. */
-export function mentions(text: string, id: string): boolean {
+/** Finds a tracker number in texts: not as part of a longer one, and short plain numbers only after a "#", "bug" or the like. */
+export function mentioner(id: string): (text: string) => boolean {
   const esc = id.replace(/^#/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (/^#?\d+$/.test(id)) {
-    const marked = new RegExp(`(?:#|bug|fix|issue|缺陷|问题|需求|story|task)[\\s\\-_#:：]*${esc}(?!\\d)`, "i");
-    if (marked.test(text)) return true;
-    return id.replace("#", "").length >= 5 && new RegExp(`(?<![\\w.])${esc}(?![\\w.])`).test(text);
+  if (!/^#?\d+$/.test(id)) {
+    const whole = new RegExp(`(?<![A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i");
+    return (text) => whole.test(text);
   }
-  return new RegExp(`(?<![A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i").test(text);
+  const marked = new RegExp(`(?:#|bug|fix|issue|缺陷|问题|需求|story|task)[\\s\\-_#:：]*${esc}(?!\\d)`, "i");
+  const plain = id.replace("#", "").length >= 5 ? new RegExp(`(?<![\\w.])${esc}(?![\\w.])`) : null;
+  return (text) => marked.test(text) || (plain?.test(text) ?? false);
 }
+
+export const mentions = (text: string, id: string): boolean => mentioner(id)(text);
 
 /** Tracker number formats that may appear in commit messages, for the fit check. */
 const FORMATS: Array<{ name: string; re: RegExp }> = [

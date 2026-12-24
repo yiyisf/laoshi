@@ -36,6 +36,7 @@ export interface Defect {
   /** YYYY-MM-DD. */
   found: string;
   closed: string | null;
+  /** Commit hashes, or merge requests as "!45". */
   commits: string[];
   requirements: string[];
   severity: string | null;
@@ -96,6 +97,8 @@ export const files = (dir: string) => ({
   defects: path.join(dir, "source", "defects.json"),
   requirements: path.join(dir, "source", "requirements.json"),
   traces: path.join(dir, "traces.json"),
+  /** Fix commits a person picked: { "<id>": { repo, hash } | null }. */
+  choices: path.join(dir, "choices.json"),
   evidence: path.join(dir, "evidence"),
   labels: path.join(dir, "labels.jsonl"),
   work: path.join(dir, "work"),

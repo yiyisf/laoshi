@@ -94,6 +94,13 @@ export interface DefectTable {
 
 const split = (v: string) => v.split(/[\s,，;；、|]+/).map((x) => x.trim()).filter(Boolean);
 
+/** "http://git/x/-/commit/ab12cd34" → "ab12cd34"; a merge request, by address or as "!45", → "!45"; anything else → "". */
+export function commitRef(value: string): string {
+  const mr = /(?:merge_requests|pull|pulls)\/(\d+)/.exec(value) ?? /^!(\d+)$/.exec(value);
+  if (mr) return `!${mr[1]}`;
+  return /(?:^|\/)([0-9a-f]{7,40})$/i.exec(value)?.[1].toLowerCase() ?? "";
+}
+
 export function readDefects(file: string, options: ImportOptions = {}): DefectTable {
   const { text, encoding } = decodeTable(fs.readFileSync(file));
   if (text.startsWith("PK")) throw new Error("这是 Excel 工作簿（.xlsx），请在 Excel 中另存为 CSV 再导入");
@@ -154,7 +161,7 @@ export function readDefects(file: string, options: ImportOptions = {}): DefectTa
       description: description.text,
       found,
       closed: parseDay(at(row, "closed")),
-      commits: split(at(row, "commits")).map((c) => /(?:^|\/)([0-9a-f]{7,40})$/i.exec(c)?.[1].toLowerCase() ?? "").filter(Boolean),
+      commits: split(at(row, "commits")).map(commitRef).filter(Boolean),
       requirements: split(at(row, "requirements")),
       severity: at(row, "severity") || null,
       module: at(row, "module") || null,
