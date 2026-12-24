@@ -18,9 +18,12 @@ function traceOne(dir: string, defect: Defect, histories: RepoHistory[]): Trace 
   return trace;
 }
 
-export function traceAll(dir: string, defects: Defect[], histories: RepoHistory[]): Trace[] {
+export function traceAll(dir: string, defects: Defect[], histories: RepoHistory[], progress: (done: number) => void = () => undefined): Trace[] {
   fs.rmSync(files(dir).evidence, { recursive: true, force: true });
-  const traces = defects.map((d) => traceOne(dir, d, histories));
+  const traces = defects.map((d, i) => {
+    if (i > 0 && i % 10 === 0) progress(i);
+    return traceOne(dir, d, histories);
+  });
   writeJson(files(dir).traces, traces);
   return traces;
 }

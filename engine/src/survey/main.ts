@@ -201,7 +201,7 @@ function trace(root: string, ignore: string[]): number {
   say(`读取提交历史……`);
   const histories = loadHistories(survey);
   for (const c of survey.ignoreCommits) if (!histories.some((h) => h.history.some((x) => x.hash.startsWith(c)))) say(`注意：--ignore ${c} 在仓库中找不到，已忽略。`);
-  const traces = traceAll(dir, defects, histories);
+  const traces = traceAll(dir, defects, histories, (n) => say(`  已追溯 ${n}/${defects.length}`));
   const n = (test: (t: Trace) => boolean) => traces.filter(test).length;
   const total = traces.length;
   const sure = (t: Trace) => t.fixes.length > 0 && t.fixes.every((x) => x.how !== "guess");
