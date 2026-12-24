@@ -30,6 +30,7 @@ export const PAGES = [
   ["contracts/agent-runtime.md", "reference/contracts/agent-runtime"],
   ["contracts/usage-record.md", "reference/contracts/usage-record"],
   ["contracts/audit-event.md", "reference/contracts/audit-event"],
+  ["contracts/survey.md", "reference/contracts/survey"],
   ["SCOPE.md", "reference/scope"],
   ["docs/maintainer/维护者指南.md", "maintainer/index"],
   ["docs/maintainer/真实环境走查.md", "maintainer/walkthrough"],

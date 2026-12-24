@@ -64,6 +64,7 @@ Pi 中写作 `/skill:laoshi`（安装 `paseo-req-kit` 2.0 薄分发包时亦兼�
 | `laoshi install --check`、`--uninstall` | 只检查不改动；移除 laoshi 装的 skill 和插件（保留安装根） |
 | `laoshi docs [--port <端口>] [--no-open]` | 在本机打开这个版本的文档站点（不需要外网） |
 | `laoshi doctor [--no-project]` | 体检：安装、配置、平台、各角色的模型、当前项目与组织策略提醒 |
+| `laoshi survey <check \| import \| trace \| label \| compare \| confirm \| report \| clean>` | 系统盘点：从历史缺陷看问题从哪里来，数据只留在本机，见[系统盘点](../customize/survey) |
 | `laoshi diagnose <需求> [--out <目录>]` | 导出已脱敏的诊断包（状态、日志、步骤输出与事件），方便排查问题 |
 | `laoshi configure` | 配置向导：为 builder、reviewer 和备用模型选择 agent |
 | `laoshi configure --auto` | 不提问，按推荐选好（安装时自动运行） |

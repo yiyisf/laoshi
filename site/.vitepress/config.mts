@@ -188,6 +188,10 @@ export default defineConfig({
             { text: "从卡片开始与接单器", link: "/customize/cards" },
           ],
         },
+        {
+          text: "已有系统",
+          items: [{ text: "系统盘点", link: "/customize/survey" }],
+        },
       ],
       "/reference/": [
         {
@@ -214,6 +218,7 @@ export default defineConfig({
             { text: "agent 平台运行时", link: "/reference/contracts/agent-runtime" },
             { text: "需求索引与使用记录", link: "/reference/contracts/usage-record" },
             { text: "合规与安全审计事件", link: "/reference/contracts/audit-event" },
+            { text: "系统盘点数据", link: "/reference/contracts/survey" },
           ],
         },
       ],
