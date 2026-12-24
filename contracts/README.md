@@ -13,6 +13,7 @@
 | `req api` 的输出（平台插件等程序读取） | [cli-json.md](cli-json.md) | `schema: 1` |
 | `~/.req-kit/index/`、`~/.req-kit/usage/runs.jsonl` | [usage-record.md](usage-record.md) | `schema: 1` |
 | `~/.laoshi/audit/events.jsonl` | [audit-event.md](audit-event.md) | `schema: 1` |
+| `~/.laoshi/survey/<代码库>/`、`.laoshi/system/defects.tsv` | [survey.md](survey.md) | `schema: 1` |
 | 引擎对 agent 平台的要求（`AgentRuntime`，`engine/src/runtime.ts`） | [agent-runtime.md](agent-runtime.md) | 以 `runtime.ts` 的类型为准 |
 
 格式版本的规则：

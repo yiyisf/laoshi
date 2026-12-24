@@ -229,7 +229,7 @@ const TYPES: Record<string, string> = {
   ".webp": "image/webp",
 };
 
-function sameToken(a: string, b: string): boolean {
+export function sameToken(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && crypto.timingSafeEqual(x, y);
@@ -264,7 +264,7 @@ const APP_CSP = appCsp();
 // the review page (the platform around it).
 const PROTOTYPE_CSP = `default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' data:; script-src 'none'; form-action 'none'; ${APP_CSP.slice(APP_CSP.indexOf("frame-ancestors"))}`;
 
-function send(res: http.ServerResponse, status: number, body: string | Buffer, type = "text/plain; charset=utf-8", csp = APP_CSP) {
+export function send(res: http.ServerResponse, status: number, body: string | Buffer, type = "text/plain; charset=utf-8", csp = APP_CSP) {
   res.writeHead(status, {
     "content-type": type,
     "cache-control": "no-store",
@@ -275,9 +275,9 @@ function send(res: http.ServerResponse, status: number, body: string | Buffer, t
   res.end(body);
 }
 
-const json = (res: http.ServerResponse, status: number, value: unknown) => send(res, status, JSON.stringify(value), TYPES[".json"]);
+export const json = (res: http.ServerResponse, status: number, value: unknown) => send(res, status, JSON.stringify(value), TYPES[".json"]);
 
-function sendFile(res: http.ServerResponse, file: string | null, csp = APP_CSP) {
+export function sendFile(res: http.ServerResponse, file: string | null, csp = APP_CSP) {
   if (!file) return send(res, 404, "没有这个文件");
   try {
     if (!fs.statSync(file).isFile()) return send(res, 404, "没有这个文件");
@@ -287,7 +287,7 @@ function sendFile(res: http.ServerResponse, file: string | null, csp = APP_CSP) 
   send(res, 200, fs.readFileSync(file), TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream", csp);
 }
 
-async function readBody(req: http.IncomingMessage): Promise<unknown> {
+export async function readBody(req: http.IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
