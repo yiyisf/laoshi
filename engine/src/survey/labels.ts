@@ -50,6 +50,8 @@ export interface ModelLabel {
   prompt: string;
   /** Hash of the evidence shown; an answer to other evidence is not used. */
   evidence: string;
+  /** The platform's settings used, in words. */
+  model: string;
   seconds: number;
 }
 

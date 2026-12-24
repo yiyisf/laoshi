@@ -28,7 +28,7 @@ function run(...args: string[]) {
 
 /** Six answers from "是否?是…": y, n, u per question. */
 const answers = (s: string): Answers => Object.fromEntries(QUESTION_IDS.map((q, i) => [q, ({ y: "是", n: "否", u: "无法判断" } as Record<string, Answer>)[s[i]]])) as Answers;
-const model = (id: string, pass: 1 | 2, a: string, evidence: string, more: Partial<Record<string, Partial<Reply>>> = {}): ModelLabel => ({ who: "model", id, at: "", pass, prompt: "p", evidence, seconds: 1, replies: Object.fromEntries(Object.entries(answers(a)).map(([q, answer]) => [q, { answer, ...more[q] }])) as ModelLabel["replies"] });
+const model = (id: string, pass: 1 | 2, a: string, evidence: string, more: Partial<Record<string, Partial<Reply>>> = {}): ModelLabel => ({ who: "model", id, at: "", pass, prompt: "p", evidence, model: "m", seconds: 1, replies: Object.fromEntries(Object.entries(answers(a)).map(([q, answer]) => [q, { answer, ...more[q] }])) as ModelLabel["replies"] });
 
 before(() => {
   known = knownRepo();

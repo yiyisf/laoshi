@@ -65,7 +65,7 @@ const HELP = `laoshi ${version}（${kitRoot}）
   laoshi index [--rebuild [目录…]] [--prune]
                                本机记录的需求（需求插件据此找到所有需求）；索引里缺的需求用 --rebuild 补登
   laoshi lessons [--draft]     反复出现的评审问题；--draft 写出项目规则草稿（.requirement-pipeline/rules-draft.md），人审核后落地
-  laoshi survey <check|import|trace|label|confirm|report|clean>
+  laoshi survey <check|import|trace|label|compare|confirm|report|clean>
                                系统盘点：从历史缺陷看问题从哪里来（在业务系统的仓库中运行，数据只留在本机）；步骤见 laoshi survey --help
   laoshi mcp [--read-only]     以 MCP 服务（stdio）提供需求列表、详情、文档、统计和操作，任何支持 MCP 的 agent 平台都能用
   laoshi flow show [--type <类型>] [--profile <档位>]

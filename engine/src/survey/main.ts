@@ -1,12 +1,14 @@
 // laoshi survey: where the defects of an existing business system came from (系统盘点,
 // docs/design/system-survey.md). Runs on the machine that has the repository; nothing is sent.
 //
-//   laoshi survey check   [--repo <dir>…]                    how far the codebase fits the method (fit.md)
+//   laoshi survey check   [--repo <dir>…] [--model]          how far the codebase fits the method (fit.md)
 //   laoshi survey import  <缺陷.csv> [--requirements <csv|dir>] [--column "标题=概要"…] [--limit 50]
 //                         [--env <取值> | --all-env] [--yes]  read the defect table
 //   laoshi survey trace   [--ignore <提交号>…]                 find the commits behind each defect (evidence/)
 //   laoshi survey label   [--rest] [--host <地址>] [--no-open]  answer the six questions on a local page: a blind
 //                         batch of 20 first (--size), the other defects with --rest
+//                         --model: a model answers the same defects, then both are compared (compare.ts);
+//                         --new-batch: another blind batch of defects nobody has seen
 //   laoshi survey confirm [--host <地址>] [--no-open]           go through a model's doubtful answers
 //   laoshi survey report  [--to-repo] [--yes]                  defects.tsv, report.md, summary-share.md
 //   laoshi survey clean   [--yes]                              delete everything kept for this codebase
@@ -20,10 +22,13 @@ import { parseArgs } from "node:util";
 import { loadConfig, resolveRelatedRepo } from "../config.js";
 import { defaultConfigPath, kitHome } from "../locations.js";
 import { openBrowser } from "../review.js";
-import { checkMachine, checkRepo, fitMarkdown, fitText } from "./fit.js";
-import { confirmQueue, drawTrial, evidenceHash, latestHuman, type QueueItem, readLabels } from "./labels.js";
+import { checkMachine, checkRepo, type FitItem, fitMarkdown, fitText } from "./fit.js";
+import { compareTrial, comparisonText } from "./compare.js";
+import { confirmQueue, drawTrial, evidenceHash, latestHuman, modelResult, type QueueItem, readLabels } from "./labels.js";
+import { askDefect, labelPrompt, labelWithModel, openModel, SAMPLE } from "./model.js";
 import { servePage } from "./page.js";
 import { defectsTable, reportMarkdown, rowsOf, shareMarkdown } from "./report.js";
+import { classify } from "./questions.js";
 import { type Field, FIELD_NAMES, readDefects, readRequirements } from "./import.js";
 import { type Defect, files, LEGACY_DAYS, openRepos, readJson, readSurvey, type Requirement, type Survey, surveyDir, type SurveyRepo, writeFile, writeJson } from "./store.js";
 import { loadHistories, type RepoHistory, type Trace } from "./trace.js";
@@ -64,9 +69,29 @@ async function confirm(question: string, yes: boolean): Promise<boolean> {
   }
 }
 
-function check(repos: SurveyRepo[]): number {
+/** Puts one made-up defect to the model, to see whether the platform and the model can do this. */
+async function checkModel(root: string): Promise<FitItem> {
+  const instead = "用人工方式：laoshi survey label，不需要模型也能走完全程";
+  try {
+    const session = await openModel(root);
+    try {
+      const started = Date.now();
+      const replies = Object.values(await askDefect(session.runtime, session.profile, labelPrompt(), "SAMPLE", SAMPLE, 1));
+      const held = replies.filter((r) => !r.void).length;
+      return { name: "模型", fit: held === replies.length ? "ok" : "differs", basis: `${session.model}：虚构缺陷的 ${replies.length} 个问题中，${held} 个按要求回答并引用了原文，用时 ${Math.round((Date.now() - started) / 1000)} 秒`, ...(held === replies.length ? {} : { instead }) };
+    } finally {
+      await session.runtime.close().catch(() => undefined);
+    }
+  } catch (error) {
+    return { name: "模型", fit: "differs", basis: `不能使用：${(error as Error).message}`, instead };
+  }
+}
+
+async function check(repos: SurveyRepo[], model: boolean): Promise<number> {
   const day = today();
-  const sections = [{ title: "本机", items: checkMachine(kitHome()) }, ...repos.map((r) => ({ title: `仓库 ${r.name}（${r.root}）`, items: checkRepo(r, day) }))];
+  if (model) say("正在用一条虚构缺陷试问模型……");
+  const machine = [...checkMachine(kitHome()), ...(model ? [await checkModel(repos[0].root)] : [])];
+  const sections = [{ title: "本机", items: machine }, ...repos.map((r) => ({ title: `仓库 ${r.name}（${r.root}）`, items: checkRepo(r, day) }))];
   say(fitText(sections));
   const stop = sections.some((s) => s.items.some((i) => i.fit === "stop"));
   // Without a writable install root there is nowhere to put fit.md.
@@ -79,6 +104,7 @@ function check(repos: SurveyRepo[]): number {
     say("\n有必须先处理的项（✗），处理后再运行一次。");
     return 1;
   }
+  if (!model) say("想用模型的话，可以用 laoshi survey check --model 先试一条虚构缺陷。");
   next("把缺陷导出成 CSV（至少有标题、描述、发现时间三列），运行 laoshi survey import <缺陷.csv> [--requirements <需求.csv 或目录>]");
   return 0;
 }
@@ -206,21 +232,83 @@ async function openPage(dir: string, mode: "label" | "confirm", items: QueueItem
 }
 
 /** The current trial batch; draws the first one. */
-function trialBatch(dir: string, size: number): string[] {
+function trialBatch(dir: string, size: number, fresh = false): string[] {
   const survey = readSurvey(dir);
   const traces = readTraces(dir);
   const ids = new Set(traces.map((t) => t.id));
   // A new import may have dropped some of them.
   const current = survey.trials?.at(-1)?.filter((id) => ids.has(id)) ?? [];
-  if (current.length > 0) return current;
-  const batch = drawTrial(traces, size, "trial-1");
-  writeJson(files(dir).survey, { ...survey, trials: [batch] });
+  if (current.length > 0 && !fresh) return current;
+  const labels = readLabels(dir);
+  // Only defects nobody has seen: neither an earlier batch nor a person's or model's answers.
+  const seen = new Set([...(survey.trials ?? []).flat(), ...labels.map((l) => l.id)]);
+  const pool = fresh ? traces.filter((t) => !seen.has(t.id)) : traces;
+  if (pool.length === 0) throw new Error("没有没看过的缺陷了。可以用 laoshi survey import --limit 导入更多，再重新追溯");
+  const batch = drawTrial(pool, size, `trial-${(survey.trials?.length ?? 0) + 1}`);
+  writeJson(files(dir).survey, { ...survey, trials: [...(survey.trials ?? []), batch] });
   return batch;
 }
 
-async function label(dir: string, rest: boolean, size: number, flags: PageFlags): Promise<number> {
+/** The evidence is in the prompt, and platforms keep their conversations; this cannot delete those. */
+const PLATFORM_COPY = "注意：证据（缺陷原文和代码片段）会发给配置的模型，对话记录由平台保存，laoshi survey clean 删不到，需要时在平台中删除。";
+
+const evidenceOf = (dir: string) => (id: string) => evidenceHash(readEvidence(dir, id));
+
+/** What a new trial is compared on, and what the person is told about it. */
+function showComparison(dir: string, batch: string[]): ReturnType<typeof compareTrial> | null {
+  const c = compareTrial(readLabels(dir), batch, evidenceOf(dir), labelPrompt().version);
+  if (c.n === 0) return null;
+  say(`\n${comparisonText(c)}`);
+  return c;
+}
+
+async function labelModel(dir: string, rest: boolean, size: number, fresh: boolean, yes: boolean): Promise<number> {
   const traces = readTraces(dir);
-  const batch = trialBatch(dir, size);
+  const batch = trialBatch(dir, size, fresh);
+  const prompt = labelPrompt().version;
+  const labels = readLabels(dir);
+  if (rest) {
+    const c = compareTrial(labels, batch, evidenceOf(dir), prompt);
+    if (c.advice !== "continue") {
+      say(c.n === 0 ? "模型还没有和你的盲标比较过。" : comparisonText(c));
+      if (!(await confirm("按上面的建议，现在不宜让模型回答其余缺陷。仍要继续吗？", yes))) return 1;
+    }
+  } else if (labels.some((l) => l.who === "model" && batch.includes(l.id) && l.prompt !== prompt)) {
+    say("注意：问法改过了，而这一批缺陷模型已经答过。用同一批再试会高估效果，建议加上 --new-batch。");
+  }
+  // A person's answers stand; the model is not asked about those again.
+  const ids = rest ? traces.map((t) => t.id).filter((id) => !batch.includes(id) && !latestHuman(labels, id)) : batch;
+  if (ids.length === 0) {
+    say("没有需要模型回答的缺陷。");
+    next("laoshi survey confirm");
+    return 0;
+  }
+  const session = await openModel(readSurvey(dir).repos[0].root);
+  let result;
+  try {
+    say(`模型：${session.model}。${ids.length} 条，每条两遍，逐条保存，中断后重新运行会接着做。`);
+    say(PLATFORM_COPY);
+    result = await labelWithModel(dir, session, ids, (id) => readEvidence(dir, id), say);
+  } finally {
+    await session.runtime.close().catch(() => undefined);
+  }
+  if (result.gaveUp) say("\n连续 3 次失败，已停下。这通常是平台或网络的问题，不是模型答不出来；处理后重新运行会接着做。");
+  else if (result.failed.length > 0) say(`\n有 ${result.failed.length} 遍作废，重新运行这个命令会只补这些。`);
+  if (!rest) {
+    const after = readLabels(dir);
+    const c = showComparison(dir, batch);
+    if (!c) say("\n你还没有盲标这一批，标完后运行 laoshi survey compare 看比较。");
+    const seconds = after.flatMap((l) => (l.who === "model" && l.prompt === prompt ? [l.seconds] : []));
+    const others = traces.length - batch.length;
+    if (seconds.length > 0 && others > 0) say(`按这次的速度，其余 ${others} 条大约需要 ${Math.max(1, Math.round((seconds.reduce((a, b) => a + b, 0) / seconds.length) * others * 2 / 60))} 分钟。`);
+    next(c ? "laoshi survey confirm（先看你和模型答得不同的）" : "laoshi survey label");
+  } else next("laoshi survey confirm");
+  return result.failed.length > 0 ? 1 : 0;
+}
+
+async function label(dir: string, rest: boolean, size: number, fresh: boolean, flags: PageFlags): Promise<number> {
+  const traces = readTraces(dir);
+  const batch = trialBatch(dir, size, fresh);
   const answered = (id: string) => latestHuman(readLabels(dir), id) !== undefined;
   // "blind" holds for the rest too: once a model has answered them, they belong to confirm.
   const ids = rest ? traces.map((t) => t.id).filter((id) => !batch.includes(id)) : batch;
@@ -235,12 +323,15 @@ async function label(dir: string, rest: boolean, size: number, flags: PageFlags)
   say(`\n已回答 ${ids.length - left}/${ids.length} 条。`);
   if (left > 0) next(`laoshi survey label${rest ? " --rest" : ""}（继续，已保存的不用重做）`);
   else if (rest || ids.length === traces.length) next("laoshi survey report");
-  else next("laoshi survey label --rest（继续回答其余缺陷）");
+  else {
+    showComparison(dir, batch);
+    next("laoshi survey label --rest（继续自己回答其余缺陷），或 laoshi survey label --model（让模型回答同一批，看它是否可用）");
+  }
   return 0;
 }
 
 async function confirmModel(dir: string, flags: PageFlags): Promise<number> {
-  const queue = confirmQueue(readLabels(dir), readTraces(dir), (id) => evidenceHash(readEvidence(dir, id)));
+  const queue = confirmQueue(readLabels(dir), readTraces(dir), evidenceOf(dir));
   if (queue.length === 0) {
     say("没有需要确认的模型答案。");
     next("laoshi survey report");
@@ -248,6 +339,18 @@ async function confirmModel(dir: string, flags: PageFlags): Promise<number> {
   }
   say(`需要看 ${queue.length} 条：${[...new Set(queue.map((q) => q.why))].map((w) => `${w} ${queue.filter((q) => q.why === w).length} 条`).join("，")}。`);
   await openPage(dir, "confirm", queue, flags);
+  const labels = readLabels(dir);
+  const sampled = queue.filter((q) => q.why === "随机抽查").flatMap((q) => {
+    const h = latestHuman(labels, q.id, "confirm");
+    const t = readTraces(dir).find((x) => x.id === q.id)!;
+    const m = modelResult(labels, q.id, evidenceOf(dir)(q.id));
+    return h && m ? [classify(h.answers, h.era).source !== classify(m.answers, t.era).source] : [];
+  });
+  if (sampled.length > 0) {
+    const wrong = sampled.filter(Boolean).length;
+    say(`\n随机抽查 ${sampled.length} 条，来源被你改掉的有 ${wrong} 条。`);
+    if (wrong / sampled.length >= 0.2) say("错得较多，没有看过的那部分不能直接相信。建议用 laoshi survey label --rest 把其余的也看一遍。");
+  }
   next("laoshi survey report");
   return 0;
 }
@@ -296,6 +399,7 @@ async function clean(dir: string, yes: boolean): Promise<number> {
   }
   const answers = readLabels(dir).filter((l) => l.who === "human").length;
   if (answers > 0) say(`其中有 ${answers} 次人工回答，删除后不能恢复。`);
+  if (readLabels(dir).some((l) => l.who === "model")) say(PLATFORM_COPY);
   if (!(await confirm("确定删除吗？", yes))) return 1;
   fs.rmSync(dir, { recursive: true });
   say("已删除。");
@@ -303,11 +407,14 @@ async function clean(dir: string, yes: boolean): Promise<number> {
 }
 
 const USAGE = `用法（在业务系统的仓库中运行，数据只留在本机）：
-  laoshi survey check                      检查这个系统是否适合盘点
+  laoshi survey check [--model]            检查这个系统是否适合盘点；--model 同时用一条虚构缺陷试问模型
   laoshi survey import <缺陷.csv> [--requirements <需求.csv 或目录>] [--column "标题=概要"] [--limit 50] [--env <取值> | --all-env] [--yes]
                                            导入缺陷表格
   laoshi survey trace [--ignore <提交号>]   追溯修复和引入的提交，生成证据包；--ignore 跳过批量格式化的提交
   laoshi survey label [--rest]             在本机页面上回答每条缺陷的六个问题：先答抽出的 20 条，--rest 答其余的
+  laoshi survey label --model [--rest]     （可选）让模型回答同一批，和你的回答比较；合适再用 --rest 回答其余的
+                                           --new-batch 换一批没看过的缺陷；问法可以在安装根的 prompts.local/survey/label.md 中修改
+  laoshi survey compare                    再看一次模型和你的盲标的比较
   laoshi survey confirm                    确认模型的回答中需要人看的
   laoshi survey report [--to-repo]         生成汇总；--to-repo 把结论表写进业务仓库（先显示内容并确认）
   laoshi survey clean                      删除这个代码库的全部盘点数据
@@ -329,6 +436,8 @@ async function main(argv: string[]): Promise<number> {
       "all-env": { type: "boolean", default: false },
       ignore: { type: "string", multiple: true },
       rest: { type: "boolean", default: false },
+      model: { type: "boolean", default: false },
+      "new-batch": { type: "boolean", default: false },
       size: { type: "string", default: "20" },
       host: { type: "string" },
       "no-open": { type: "boolean", default: false },
@@ -347,7 +456,7 @@ async function main(argv: string[]): Promise<number> {
   const page: PageFlags = { host: values.host, open: !values["no-open"] };
   switch (command) {
     case "check":
-      return check(repos);
+      return check(repos, values.model);
     case "import":
       return importTable(repos, args[0], { requirements: values.requirements, column: values.column, limit: values.limit, env: values.env, allEnv: values["all-env"], yes: values.yes });
     case "trace":
@@ -355,7 +464,12 @@ async function main(argv: string[]): Promise<number> {
     case "label": {
       const size = Number(values.size);
       if (!Number.isInteger(size) || size < 1) throw new Error("--size 必须是正整数");
-      return label(dir, values.rest, size, page);
+      return values.model ? labelModel(dir, values.rest, size, values["new-batch"], values.yes) : label(dir, values.rest, size, values["new-batch"], page);
+    }
+    case "compare": {
+      const batch = readSurvey(dir).trials?.at(-1) ?? [];
+      if (!showComparison(dir, batch)) throw new Error("还不能比较：需要你盲标（laoshi survey label）和模型回答（laoshi survey label --model）同一批缺陷");
+      return 0;
     }
     case "confirm":
       return confirmModel(dir, page);

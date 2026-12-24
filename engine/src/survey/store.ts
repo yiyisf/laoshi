@@ -24,7 +24,6 @@ export interface Survey {
   ignoreCommits: string[];
   /** Blind trial batches, oldest first. */
   trials?: string[][];
-  tracedAt?: string;
 }
 
 export interface Defect {
@@ -101,7 +100,6 @@ export const files = (dir: string) => ({
   choices: path.join(dir, "choices.json"),
   evidence: path.join(dir, "evidence"),
   labels: path.join(dir, "labels.jsonl"),
-  work: path.join(dir, "work"),
   report: path.join(dir, "report.md"),
   share: path.join(dir, "summary-share.md"),
   table: path.join(dir, "defects.tsv"),
