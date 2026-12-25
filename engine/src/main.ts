@@ -11,7 +11,8 @@ import { dequeuedMessage, queuedMessage, watchdogPrompt } from "./messages.js";
 import { slotHolders, slotsDir, tryAcquireSlot } from "./queue.js";
 import { cronEvery, parseStartTime } from "./schedule-time.js";
 import { loadConfig, PHASE_MODE_LABELS, PROFILE_LABELS, REQUIREMENT_TYPE_LABELS } from "./config.js";
-import { defaultConfigPath, kitVersion, localPromptsDir, PRINCIPLES_INDEX, PROMPTS_DIR } from "./locations.js";
+import { markInUse } from "../../bin/versions.mjs";
+import { defaultConfigPath, KIT_ROOT, kitVersion, localPromptsDir, PRINCIPLES_INDEX, PROMPTS_DIR } from "./locations.js";
 import { userOf } from "./identity.js";
 import { describeProfile, loadRuntimeFactory, resolveProfiles, wordsFor } from "./runtime-loader.js";
 import { satisfies } from "./semver.js";
@@ -46,6 +47,7 @@ function log(message: string): void {
 }
 
 async function main(): Promise<number> {
+  markInUse(KIT_ROOT);
   const args = parseLaunchArgs(process.argv.slice(2));
   const configPath = args.configPath ?? defaultConfigPath();
   const checked = preflight(args, hashFile);

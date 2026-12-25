@@ -317,6 +317,38 @@ test("Paseo 默认一步安装并刷新需求插件，传 --no-plugin 时跳过"
   assert.match(logs, /\["plugin","reload","laoshi"\]/);
 });
 
+test("更新时刷新 dsh 插件（--refresh）：不调用 dsh 命令，逐个替换文件，不改到硬链接的来源；没装过就不装", () => {
+  const { base, home } = machine();
+  const dshHome = path.join(base, "dsh");
+  const profile = path.join(dshHome, "profiles", "web");
+  fs.mkdirSync(profile, { recursive: true });
+  const cliLog = path.join(base, "dsh.log");
+  const fakeDsh = path.join(base, "fake-dsh.mjs");
+  fs.writeFileSync(fakeDsh, `import fs from "node:fs";\nfs.appendFileSync(${JSON.stringify(cliLog)}, "called\\n");\nprocess.exit(1);\n`);
+  const args = ["--platform", "dsh", "--dsh-home", dshHome, "--dsh-bin", fakeDsh];
+  assert.equal(install(home, args).code, 0);
+  const calls = fs.readFileSync(cliLog, "utf8");
+  const plugin = path.join(profile, "node_modules", "laoshi-dsh-plugin");
+  // As pnpm may leave it: the installed file and its source are one file.
+  const source = path.join(base, "source-client.js");
+  fs.writeFileSync(source, "// old version");
+  fs.rmSync(path.join(plugin, "client.js"));
+  fs.linkSync(source, path.join(plugin, "client.js"));
+
+  const refreshed = install(home, [...args.slice(2), "--refresh"]);
+  assert.equal(refreshed.code, 0, refreshed.out);
+  assert.match(refreshed.out, /重启 dsh 后生效/);
+  assert.equal(fs.readFileSync(cliLog, "utf8"), calls, "没有调用 dsh 命令");
+  assert.equal(fs.readFileSync(path.join(plugin, "client.js"), "utf8"), fs.readFileSync(path.join(ROOT, "adapters", "dsh", "plugin", "client.js"), "utf8"));
+  assert.equal(fs.readFileSync(source, "utf8"), "// old version");
+  assert.deepEqual(fs.readdirSync(plugin).filter((f) => f.endsWith(".tmp")), []);
+
+  fs.rmSync(plugin, { recursive: true });
+  const none = install(home, [...args.slice(2), "--refresh"]);
+  assert.equal(none.code, 0, none.out);
+  assert.equal(fs.existsSync(plugin), false);
+});
+
 test("多平台并存（paseo + dsh）省略 --platform 时一次刷新全部已安装平台的 skill 与插件", () => {
   const { base, home } = machine();
   const stateFile = path.join(base, "paseo-state.json");

@@ -22,7 +22,8 @@ import { pendingVerifySuggestions } from "./verify-suggestions.js";
 import { readProjectServices, SERVICES_FILE } from "./builtin/project-services.js";
 import { CAPABILITIES, type CapabilityName, type DoctorTools, type PlatformAdapter, SOURCE_LABELS, sourceOf } from "./platform.js";
 import { adapterForFile, describeProfile, originFromEnv, userFromEnv, wordsFor } from "./runtime-loader.js";
-import { satisfies } from "./semver.js";
+import { newer, satisfies } from "./semver.js";
+import { updateSummary } from "../../bin/update.mjs";
 import { isAlive, STATE_VERSION } from "./state.js";
 import { readRuns, runsFile } from "./records.js";
 import { byRequirement, dedupe } from "./stats.js";
@@ -62,22 +63,6 @@ function newVersion(): void {
   }
 }
 
-/** a > b in semver order (prereleases before their release). */
-function newer(a: string, b: string): boolean {
-  const parse = (v: string) => {
-    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v);
-    return m ? { nums: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ?? null } : null;
-  };
-  const pa = parse(a);
-  const pb = parse(b);
-  if (!pa || !pb) return false;
-  for (let i = 0; i < 3; i++) if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] > pb.nums[i];
-  if (pa.pre === pb.pre) return false;
-  if (pa.pre === null) return true;
-  if (pb.pre === null) return false;
-  return pa.pre.localeCompare(pb.pre, "en", { numeric: true }) > 0;
-}
-
 function installation(offline: boolean, adapterId: string): void {
   section("安装");
   const result = spawnSync(process.execPath, [path.join(KIT_ROOT, "bin", "install.mjs"), "--check", "--platform", adapterId], {
@@ -97,6 +82,10 @@ function installation(offline: boolean, adapterId: string): void {
   }
   if (result.status !== 0 && !/^[✗]/m.test(out)) report("fail", `安装检查没有完成（laoshi install --check 退出码 ${result.status}）`, "运行 laoshi install --check 查看");
   if (!offline) newVersion();
+  const update = updateSummary(homeOf().dir);
+  const mode = update.unavailable ? `不适用（${update.unavailable}）` : { auto: "已开启", notify: "只提醒", off: "已关闭" }[update.mode];
+  console.log(`· 自动更新：${mode}${update.message ? `；上次：${update.message}` : ""}`);
+  for (const line of update.restart) report("warn", line);
 }
 
 function configuration(configPath: string, repo: string | null): PipelineConfig | null {

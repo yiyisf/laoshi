@@ -2,6 +2,24 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
+## 0.5.0-beta.2 - 未发布
+
+### 使用者会看到的变化
+
+- **自动更新**：laoshi 每天检查一次新版本，发布满 24 小时后在后台更新程序、skill 和全部已装平台的插件，更新后提示一次。`laoshi update` 查看状态，`laoshi update now` 立即更新，`laoshi update rollback` 换回上一个版本，`laoshi update notify` 只提醒，`laoshi update off` 关闭。摸高和离线安装包不自动更新。
+- **升级不再影响运行中的流水线**：新旧版本并存（`~/.laoshi/versions/`），`laoshi upgrade` 不再因为有流水线在运行而中止。新版本不能启动，或 Paseo 插件因此不能运行时，自动换回原来的版本。
+
+### 修复
+
+- 装了测试版时，`laoshi upgrade` 不再换成更旧的正式版。
+- 升级时沿用安装时的选择：`--no-plugin` 之后不会装上插件、打开 Paseo 的插件总开关；`--target` 指定的目录一起更新。
+- Paseo 插件重载后没有运行时，安装结果显示 ⚠ 和原因，不再显示成功。
+
+### 升级须知
+
+- 已安装的版本没有自动更新，要**手动升级一次**：`laoshi upgrade beta`（正式版发布后用 `laoshi upgrade`）。之后默认自动更新；不需要时运行 `laoshi update off`。
+- dsh 上，更新后的插件在重启 dsh 后生效。
+
 ## 0.5.0-beta.1 - 2026-12-25
 
 测试版（npm `beta` 标签，GitHub Pre-release）：用于在内网试点系统盘点。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。

@@ -60,4 +60,4 @@ laoshi 要服务多套代码库，**不能每个代码库安装一次**；代码
 - 决定 3、4：代码库级配置为 `.laoshi.json` 与 `.laoshi/` 目录（兼容 `.requirement-pipeline.json` / `.requirement-pipeline/`），`platform`、`user` 只能写在安装级配置中；团队配置继续读取并在 `doctor` 中提示合并到安装级。
 - 各平台的设置放在 `platform.<id>`（如 `platform.paseo`、`platform.dsh`、`platform.mogao`），支持同机多平台并存（`0.3.1`）。
 - 决定 5、6：`engine/src/identity.ts`。代码库标识为 `{ root, remote }`（worktree 归属原仓库）；使用者由适配器 `userEnv` 或 `LAOSHI_USER`、配置 `user`、系统用户名依次确定。使用记录（`user`、`requirement.codebase`）、通知事件（`codebase`、`user`）、`req api list`（`codebase`）只加字段，保持 `schema: 1`。
-- 决定 7：`requiredVersion` 在 `config.ts`、`main.ts` 与 `bin/req-doctor.mjs` 中校验；`bin/bootstrap.mjs`（`0.3.1`）在 `laoshi upgrade` 原地升级前读取安装根索引下的状态文件，列出运行中与等待中的流水线并在存在运行中流水线时默认中止（需显式 `--allow-running`）。
+- 决定 7：`requiredVersion` 在 `config.ts`、`main.ts` 与 `bin/req-doctor.mjs` 中校验；`bin/bootstrap.mjs`（`0.3.1`）在 `laoshi upgrade` 原地升级前读取安装根索引下的状态文件，列出运行中与等待中的流水线并在存在运行中流水线时默认中止（需显式 `--allow-running`）。0.5.0-beta.2 起，`laoshi upgrade` 把新旧版本并存，不再因此中止（[ADR 0009](0009-auto-update-side-by-side.md)）；这项检查只用于 `npx … install` 的原地安装。

@@ -19,6 +19,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { settingsOf } from "./update.mjs";
+import { programHome, rootOfProgram } from "./versions.mjs";
 
 const kit = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const version = JSON.parse(fs.readFileSync(path.join(kit, "package.json"), "utf8")).version;
@@ -37,6 +39,7 @@ const { values: args } = parseArgs({
     check: { type: "boolean", default: false },
     uninstall: { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
+    refresh: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
     ...platformOptions,
   },
@@ -50,17 +53,17 @@ if (args.help) {
   --force               覆盖同名的、不是 laoshi 装的 skill
   --check               只检查安装，不改动
   --dry-run             演练：显示要做的事，不写文件
+  --refresh             只刷新已经装过的 skill 和插件，不新装插件（自动更新用）
   --uninstall           卸载 skill 和平台的设置（安装根保留）
-Paseo 的选项：--no-plugin（跳过自动安装/刷新 Paseo 需求插件）
+Paseo 的选项：--no-plugin（不装 Paseo 需求插件，以后升级也不装）、--with-plugin（重新装上）
 dsh 的选项：--dsh-home <DSH_HOME> --profile <名称> --dsh-bin <dsh 的 bin.js> --approvals ask|allow --no-board --board-port <端口>`);
   process.exit(0);
 }
 const dry = args["dry-run"] || args.check;
 // Without --home or LAOSHI_HOME: the install root this program was installed into with npm
-// (<root>/npm/…/node_modules, as engine/src/locations.ts programHome finds it), else ~/.laoshi.
-const programRoot = /^(.*)[\\/]npm[\\/](?:lib[\\/])?node_modules[\\/]/.exec(kit)?.[1] ?? null;
-const programHome = programRoot && fs.existsSync(path.join(programRoot, "config.json")) ? programRoot : null;
-const home = path.resolve(args.home ?? process.env.LAOSHI_HOME ?? programHome ?? path.join(os.homedir(), ".laoshi"));
+// (<root>/npm or <root>/versions/<v>, bin/versions.mjs), else ~/.laoshi.
+const programRoot = rootOfProgram(kit);
+const home = path.resolve(args.home ?? process.env.LAOSHI_HOME ?? programHome(kit) ?? path.join(os.homedir(), ".laoshi"));
 const configPath = path.join(home, "config.json");
 const recordPath = path.join(home, "install.json");
 
@@ -134,7 +137,7 @@ function normalizedRecordPlatforms(rec) {
     return Object.fromEntries(
       Object.entries(rec.platforms).map(([id, entry]) => [
         id,
-        { targets: Array.isArray(entry?.targets) ? entry.targets : [], installedAt: entry?.installedAt },
+        { ...(isObj(entry) ? entry : {}), targets: Array.isArray(entry?.targets) ? entry.targets : [] },
       ]),
     );
   }
@@ -280,6 +283,11 @@ for (const platform of targetPlatforms) {
   const mod = modules[platform];
   section(targetPlatforms.length > 1 ? `skill（${platform}）` : "skill");
   const targets = [...mod.skillTargets(args, config, process.env, home), ...args.target.map((t) => ({ dir: path.resolve(t), label: `自定义目录 ${path.resolve(t)}` }))];
+  // Directories an earlier install wrote to (--target, another --dsh-home) keep getting this version's skills.
+  const known = new Set(targets.map((t) => path.resolve(t.dir)));
+  for (const dir of recordedPlatforms[platform]?.targets ?? []) {
+    if (!known.has(path.resolve(dir)) && ownership(path.join(dir, "laoshi")) === "ours") targets.push({ dir, label: `之前装过的目录 ${dir}` });
+  }
   const rendered = fs.mkdtempSync(path.join(os.tmpdir(), "laoshi-skills-"));
   const renderConfig = path.join(rendered, "config.json");
   const renderCfg = { ...config, platform: { ...(isObj(config.platform) ? config.platform : {}), adapter: platform } };
@@ -328,12 +336,12 @@ for (const platform of targetPlatforms) {
     report(blocked.length || (args.check && changed) ? "warn" : "ok", `${target.label}：${done}${stale.length ? `，删除旧版本留下的 ${stale.join("、")}` : ""}${blocked.length ? `；没有覆盖 ${blocked.join("、")}` : ""}`, blocked.length ? "确认可以覆盖时加 --force" : undefined);
   }
   fs.rmSync(rendered, { recursive: true, force: true });
-  nextPlatforms[platform] = { targets: targets.map((t) => t.dir), installedAt: new Date().toISOString() };
+  nextPlatforms[platform] = { ...recordedPlatforms[platform], targets: targets.map((t) => t.dir), installedAt: new Date().toISOString() };
 
   section(`平台：${platform}`);
   let next = [];
   try {
-    next = (await mod.setup({ kit, args, config, dry, report, home })) ?? [];
+    next = (await mod.setup({ kit, args, config, dry, report, home, recorded: recordedPlatforms[platform] ?? null, entry: nextPlatforms[platform] })) ?? [];
   } catch (error) {
     report("fail", error.message);
   }
@@ -369,6 +377,12 @@ if (!dry) {
     recordPath,
     `${JSON.stringify({ version, root: kit, platform: primaryPlatform, targets: allTargets, platforms: nextPlatforms, installedAt: new Date().toISOString() }, null, 2)}\n`,
   );
+}
+
+const update = settingsOf(home);
+if (!args.refresh && targetPlatforms.some((p) => p !== "mogao")) {
+  section("自动更新");
+  report("info", update.mode === "auto" ? `已开启：每天检查一次，新版本发布满 ${update.delayHours} 小时后自动装好并刷新插件。只提醒：laoshi update notify；关闭：laoshi update off` : update.mode === "notify" ? "只提醒，不自动安装。改为自动：laoshi update on" : "已关闭。开启：laoshi update on");
 }
 
 section("接下来");

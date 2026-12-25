@@ -20,7 +20,7 @@ npx -y --registry=https://npm.example.internal/ @yiyi_zhang/laoshi@latest instal
 laoshi doctor --no-project
 ```
 
-升级：`laoshi upgrade`。卸载：`laoshi install --uninstall`。没有 npm 源的机器用[离线安装包](https://yiyisf.github.io/laoshi/install/offline)；摸高上不需要安装，见[在摸高上使用](https://yiyisf.github.io/laoshi/install/mogao)。
+laoshi 默认自动更新（关闭：`laoshi update off`）；手动升级：`laoshi upgrade`。卸载：`laoshi install --uninstall`。没有 npm 源的机器用[离线安装包](https://yiyisf.github.io/laoshi/install/offline)；摸高上不需要安装，见[在摸高上使用](https://yiyisf.github.io/laoshi/install/mogao)。
 
 ## 文档
 

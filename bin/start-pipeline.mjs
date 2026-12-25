@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureVersion } from "./ensure-version.mjs";
 import { findTsxCli } from "./locate.mjs";
+import { maybeStartUpdate, showNotice } from "./update.mjs";
 
 const toolDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 {
@@ -24,4 +25,7 @@ const result = spawnSync(process.execPath, [tsxCli, path.join(toolDir, "engine",
   stdio: "inherit",
   windowsHide: true,
 });
+// Skills run this file directly: see the end of req.mjs.
+showNotice(toolDir);
+maybeStartUpdate(toolDir);
 process.exit(result.status ?? 1);

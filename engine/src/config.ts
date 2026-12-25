@@ -240,6 +240,12 @@ export interface PipelineConfig {
   teamConfig: string | null;
   /** Range of req-kit versions this team or project expects, e.g. ">=1.2.0 <2". Checked, never enforced. */
   requiredVersion: string | null;
+  /**
+   * How laoshi keeps itself up to date (ADR 0009, bin/update.mjs): "auto" installs a new version of
+   * the channel `delayHours` after it was published, "notify" only says there is one. Machine or
+   * team config only.
+   */
+  update: { mode: "auto" | "notify" | "off"; channel: "latest" | "beta"; delayHours: number };
   /** Optional review panel: several reviewers in parallel, then a consolidation. Off by default. */
   reviewPanel: ReviewPanelSettings;
   /** External notifiers (e.g. an internal IM). Machine or team config only. */
@@ -429,6 +435,7 @@ export const DEFAULT_CONFIG: PipelineConfig = {
   archiveStepAgents: false,
   teamConfig: null,
   requiredVersion: null,
+  update: { mode: "auto", channel: "latest", delayHours: 24 },
   reviewPanel: { enabled: false, steps: ["design_review", "code_review"], profiles: ["standard"], members: [] },
   notifiers: [],
   boardUrl: null,
@@ -849,6 +856,10 @@ function validate(config: PipelineConfig): void {
   if (config.requiredVersion !== null && typeof config.requiredVersion !== "string") {
     throw new ConfigError('requiredVersion 必须是版本范围字符串，例如 ">=1.2.0 <2"');
   }
+  if (!isRecord(config.update)) throw new ConfigError("update 必须是对象");
+  if (!["auto", "notify", "off"].includes(config.update.mode)) throw new ConfigError('update.mode 只能是 "auto"、"notify" 或 "off"');
+  if (!["latest", "beta"].includes(config.update.channel)) throw new ConfigError('update.channel 只能是 "latest" 或 "beta"');
+  if (typeof config.update.delayHours !== "number" || config.update.delayHours < 0) throw new ConfigError("update.delayHours 必须是不小于 0 的数");
   if (config.platformServices !== "auto" && config.platformServices !== "off") throw new ConfigError('platformServices 只能是 "auto" 或 "off"');
   if (config.user !== null && (typeof config.user !== "string" || !config.user.trim())) throw new ConfigError("user 必须是使用者的名字，或者不写");
   if (isRecord(config.platform)) {
@@ -935,7 +946,7 @@ export interface LoadedConfig {
 }
 
 /** Keys a project file may not set: they run code, reach outside the repository, or define org policy. */
-export const NOT_IN_PROJECT_KEYS = ["notifiers", "integrations", "push", "factory", "people", "policy"] as const;
+export const NOT_IN_PROJECT_KEYS = ["notifiers", "integrations", "push", "factory", "people", "policy", "update"] as const;
 
 /** Notifier module paths are relative to the file that names them; "~/" is the home directory. */
 function resolveNotifiers(raw: Record<string, unknown>, file: string): Record<string, unknown> {

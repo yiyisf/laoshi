@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { KIT_ROOT } from "./locations.js";
 
+export { newer, satisfies } from "../../bin/versions.mjs";
+
 /** Extracts the first semver core (with optional prerelease) from version output like "tool 0.36.0" or "v0.2.2-alpha.2". */
 export function extractSemver(raw: string): string | null {
   const m = /\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/.exec(raw);
@@ -19,34 +21,4 @@ export function supportedPlatformRange(platformId: string, root: string = KIT_RO
   } catch {
     return null;
   }
-}
-
-/** Minimal "x.y.z satisfies '>=a.b.c <d.e.f'" for the ranges req-kit declares. */
-export function satisfies(version: string, range: string): boolean {
-  const parse = (v: string) => v.replace(/^v/, "").split(/[-+]/)[0].split(".").map((n) => Number(n) || 0);
-  const cmp = (a: number[], b: number[]) => {
-    for (let i = 0; i < 3; i += 1) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0);
-    return 0;
-  };
-  const v = parse(version);
-  return range
-    .trim()
-    .split(/\s+/)
-    .every((part) => {
-      const match = /^(>=|<=|>|<|=)?(.+)$/.exec(part);
-      if (!match) return false;
-      const c = cmp(v, parse(match[2]));
-      switch (match[1] ?? "=") {
-        case ">=":
-          return c >= 0;
-        case "<=":
-          return c <= 0;
-        case ">":
-          return c > 0;
-        case "<":
-          return c < 0;
-        default:
-          return c === 0;
-      }
-    });
 }

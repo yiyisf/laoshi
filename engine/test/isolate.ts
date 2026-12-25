@@ -20,4 +20,6 @@ if (process.platform === "win32") {
 // LAOSHI_HOME and LAOSHI_PLATFORM would win over the isolated environment tests expect.
 delete process.env.LAOSHI_HOME;
 delete process.env.LAOSHI_PLATFORM;
+// No test looks for updates by itself (test/update.test.ts turns it on for its own machines).
+process.env.LAOSHI_UPDATE = "off";
 if (!process.env.REQ_KIT_HOME) process.env.REQ_KIT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "req-kit-test-home-"));

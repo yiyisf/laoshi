@@ -4,7 +4,8 @@
 //
 //   npx -y @yiyi_zhang/laoshi@latest install --platform dsh
 //   npx -y --registry=https://npm.example.internal/ @yiyi_zhang/laoshi@latest install --platform dsh
-//   laoshi upgrade [--registry <url>]                    (the same with @yiyi_zhang/laoshi@latest)
+//
+// Later versions come through `laoshi update` / `laoshi upgrade` (bin/update.mjs), side by side.
 //
 // Steps: check Node.js, npm and git; use (and save) the npm registry; npm install -g this version
 // (into <install root>/npm when the global directory is not writable); then run the installed
@@ -12,16 +13,16 @@
 // so nothing may point at it. Running it again upgrades in place. On Windows npm runs through
 // cmd.exe, never PowerShell.
 //
-// Tests: LAOSHI_NPM is a script standing in for npm.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { childEnv, npm as runNpm, WINDOWS } from "./npm.mjs";
+import { homeFor, pidAlive } from "./versions.mjs";
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PKG = JSON.parse(fs.readFileSync(path.join(KIT, "package.json"), "utf8"));
-const WINDOWS = process.platform === "win32";
 const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
 
 class Abort extends Error {}
@@ -57,31 +58,8 @@ export function parseArgs(argv) {
 
 export const sameRegistry = (a, b) => String(a ?? "").trim().replace(/\/+$/, "").toLowerCase() === String(b ?? "").trim().replace(/\/+$/, "").toLowerCase();
 
-/** The environment for npm: without the settings npx adds for itself; the registry set explicitly. */
-function childEnv(registry) {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    const k = key.toLowerCase();
-    if (["npm_config_package", "npm_config_yes", "npm_config_call", "npm_config_local_prefix", "npm_command", "npm_package_json", "npm_config_registry"].includes(k) || k.startsWith("npm_lifecycle_")) delete env[key];
-  }
-  if (registry) env.npm_config_registry = registry;
-  return env;
-}
 let ENV = childEnv(null);
-
-const quoteForCmd = (args) => args.map((a) => (/[\s&()^|<>"]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a));
-
-/** Runs a command; on Windows the npm.cmd shim needs cmd.exe (the shell node uses there). */
-function run(command, args, { inherit = false, env = ENV, timeout = 900_000 } = {}) {
-  const shell = WINDOWS && !/\.exe$/i.test(command);
-  const r = spawnSync(command, shell ? quoteForCmd(args) : args, { encoding: "utf8", windowsHide: true, shell, env, timeout, stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"] });
-  return { status: r.error ? null : r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
-}
-function npm(args, options = {}) {
-  const fake = process.env.LAOSHI_NPM?.trim();
-  if (fake) return run(process.execPath, [fake, ...args], options);
-  return run(WINDOWS ? "npm.cmd" : "npm", args, options);
-}
+const npm = (args, options = {}) => runNpm(args, { env: ENV, ...options });
 const writable = (dir) => {
   try {
     fs.accessSync(dir, fs.constants.W_OK);
@@ -97,30 +75,10 @@ const WAITING_LABELS = {
   phase_done: "开发阶段已完成，等待测试验证",
 };
 
-function isZombie(pid) {
-  if (process.platform !== "linux") return false;
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
-  } catch {
-    return false;
-  }
-}
-
-function isAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    return error?.code === "EPERM";
-  }
-  return !isZombie(pid);
-}
-
 function engineAlive(state) {
   if (!state || typeof state.pid !== "number") return false;
   if (state.host && state.host !== os.hostname()) return false;
-  return isAlive(state.pid);
+  return pidAlive(state.pid);
 }
 
 export function resolveHome(restArgs = [], env = process.env, kit = KIT) {
@@ -133,17 +91,7 @@ export function resolveHome(restArgs = [], env = process.env, kit = KIT) {
       return path.resolve(restArgs[i + 1]);
     }
   }
-  const laoshiEnv = env.LAOSHI_HOME?.trim();
-  if (laoshiEnv) return path.resolve(laoshiEnv);
-  const legacyEnv = env.REQ_KIT_HOME?.trim();
-  if (legacyEnv) return path.resolve(legacyEnv);
-  const programRoot = /^(.*)[\\/]npm[\\/](?:lib[\\/])?node_modules[\\/]/.exec(kit)?.[1] ?? null;
-  if (programRoot && fs.existsSync(path.join(programRoot, "config.json"))) return programRoot;
-  const userHome = os.homedir();
-  const preferred = path.join(userHome, ".laoshi");
-  const legacy = path.join(userHome, ".req-kit");
-  if (!fs.existsSync(preferred) && fs.existsSync(path.join(legacy, "config.json"))) return legacy;
-  return preferred;
+  return homeFor(kit, env);
 }
 
 /** Lists active running and waiting requirements recorded under the install root (ADR 0007 decision 7). */
@@ -185,6 +133,21 @@ export function findActiveRequirements(home) {
     }
   }
   return { running, waiting };
+}
+
+/** The npm registry to use: --registry or npx's, saved as this machine's unless told not to. */
+export function chooseRegistry(opts) {
+  // `npx --registry=…` passes it on as npm_config_registry; --registry says it explicitly.
+  const wanted = opts.registry ?? process.env.npm_config_registry?.trim() ?? process.env.NPM_CONFIG_REGISTRY?.trim() ?? null;
+  const savedResult = npm(["config", "get", "registry"], { env: childEnv(null), timeout: 60_000 });
+  const saved = savedResult.status === 0 ? savedResult.stdout.trim() || DEFAULT_REGISTRY : DEFAULT_REGISTRY;
+  let registry = saved;
+  if (wanted && !sameRegistry(wanted, saved)) {
+    registry = wanted;
+    if (opts.saveRegistry && npm(["config", "set", "registry", wanted], { env: childEnv(null), timeout: 60_000 }).status === 0) ok(`已把本机的 npm 源设为 ${wanted}（原来是 ${saved}）。以后 laoshi upgrade 也从这里取`);
+    else ok(`这次安装使用 ${wanted}（本机的 npm 源仍是 ${saved}）`);
+  } else ok(`npm 源：${saved}`);
+  return registry;
 }
 
 const HELP = `用法：npx -y [--registry=<npm 源>] @yiyi_zhang/laoshi@latest install --platform <平台> [安装选项]
@@ -233,16 +196,7 @@ export async function main(argv) {
   }
 
   step("npm 源");
-  // `npx --registry=…` passes it on as npm_config_registry; --registry says it explicitly.
-  const wanted = opts.registry ?? process.env.npm_config_registry?.trim() ?? process.env.NPM_CONFIG_REGISTRY?.trim() ?? null;
-  const savedResult = npm(["config", "get", "registry"], { env: childEnv(null), timeout: 60_000 });
-  const saved = savedResult.status === 0 ? savedResult.stdout.trim() || DEFAULT_REGISTRY : DEFAULT_REGISTRY;
-  let registry = saved;
-  if (wanted && !sameRegistry(wanted, saved)) {
-    registry = wanted;
-    if (opts.saveRegistry && npm(["config", "set", "registry", wanted], { env: childEnv(null), timeout: 60_000 }).status === 0) ok(`已把本机的 npm 源设为 ${wanted}（原来是 ${saved}）。以后 laoshi upgrade 也从这里取`);
-    else ok(`这次安装使用 ${wanted}（本机的 npm 源仍是 ${saved}）`);
-  } else ok(`npm 源：${saved}`);
+  const registry = chooseRegistry(opts);
   ENV = childEnv(registry);
   if (sameRegistry(registry, DEFAULT_REGISTRY)) say("  公司内网请改用镜像：npx -y --registry=<镜像地址> @yiyi_zhang/laoshi@latest install");
 

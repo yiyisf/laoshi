@@ -20,7 +20,7 @@
 
 | 命令 | `data` |
 | --- | --- |
-| `req api version` | `{ kitVersion, kitRoot, apiSchema, paseo, featuresDir }`：`paseo` 是这个版本支持的 Paseo 范围（字段名沿用 1.x，只对 Paseo 有意义，其他平台为 null 或忽略） |
+| `req api version` | `{ kitVersion, kitRoot, apiSchema, paseo, update, featuresDir }`：`paseo` 是这个版本支持的 Paseo 范围（字段名沿用 1.x，只对 Paseo 有意义，其他平台为 null 或忽略）；`update`（0.5 起）是自动更新的状态：`{ mode, channel, unavailable, checkedAt, latest, status, message, updatedAt, restart }`，`unavailable` 是不适用自动更新的原因，`restart` 是需要重启的平台，`message` 供人阅读，不要解析 |
 | `req api list [--repo <目录>]` | 这个仓库所有工作区中的需求，数组，每项见下面的"需求" |
 | `req api list --all` | 本机记录过的所有需求（[需求索引](usage-record.md)），同上；目录已不在的 `present: false`。1.14 起还包括：用 `--track` 登记、还在对齐中的需求（`stage` 为"对齐中"，没有 `spec.md` 时 `title` 取自 `alignment.md`），以及索引里出现过的项目中没登记的需求 |
 | `req api status <需求> [--repo <目录>]` | 一个需求的详情，见下面的"详情" |

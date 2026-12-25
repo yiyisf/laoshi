@@ -526,6 +526,18 @@ button { padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(128,128,1
 
   if (boardEnabled) startBoard().catch(() => {});
 
+  // ---- keeping laoshi up to date (ADR 0009): laoshi's own updater, which decides whether a check is
+  // due. A process of its own; what it installs for dsh is loaded at dsh's next start.
+  function checkForUpdate() {
+    const script = kitRoot ? path.join(kitRoot, "bin", "update.mjs") : null;
+    if (disposed || !script || !fs.existsSync(script)) return;
+    const child = spawn(process.execPath, [script, "--if-due"], { stdio: "ignore", windowsHide: true, detached: process.platform !== "win32" });
+    child.on("error", (err) => log({ updateError: String(err?.message ?? err) }));
+    child.unref();
+  }
+  const updateTimers = [setTimeout(checkForUpdate, 2 * 60_000), setInterval(checkForUpdate, 60 * 60_000)];
+  for (const timer of updateTimers) timer.unref?.();
+
   // ---- the local socket
   const token = crypto.randomBytes(32).toString("hex");
   const tokenOk = (given) => typeof given === "string" && given.length === token.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token));
@@ -566,12 +578,15 @@ button { padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(128,128,1
   server.listen(paths.socket, () => {
     if (process.platform !== "win32") fs.chmodSync(paths.socket, 0o600);
     fs.writeFileSync(paths.token, token, { mode: 0o600 });
+    // Which plugin this dsh runs: after an update it is the old one until dsh starts again.
+    fs.writeFileSync(paths.info, JSON.stringify({ pid: process.pid, version: VERSION, kitRoot, startedAt: new Date().toISOString() }));
     log({ listening: paths.socket, version: VERSION, approvals });
   });
   server.on("error", (e) => log({ serverError: String(e?.message ?? e) }));
 
   ctx.on("dispose", () => {
     disposed = true;
+    for (const timer of updateTimers) clearTimeout(timer);
     if (boardStartTimer) {
       clearTimeout(boardStartTimer);
       boardStartTimer = null;
@@ -592,6 +607,7 @@ button { padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(128,128,1
     }
     server.close();
     fs.rmSync(paths.token, { force: true });
+    fs.rmSync(paths.info, { force: true });
     if (process.platform !== "win32") fs.rmSync(paths.socket, { force: true });
   });
 }

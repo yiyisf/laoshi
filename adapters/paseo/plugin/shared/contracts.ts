@@ -201,6 +201,8 @@ export interface KitInfo {
   kitRoot: string;
   apiSchema: number;
   paseo: string | null;
+  /** Absent from a laoshi older than 0.5. */
+  update?: { mode: "auto" | "notify" | "off"; unavailable: string | null; message: string | null; restart: string[] };
   /** Where the daemon side found laoshi (the install root it read install.json from). */
   kitHome: string;
 }

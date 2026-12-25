@@ -28,6 +28,10 @@
     "dsh": ">=0.2.0 <0.3.0",
     "mogao": ">=0.36.0 <1.0.0"
   },
+  "laoshiUpdate": {
+    "auto": true,
+    "stateVersion": 2
+  },
   "bin": {
     "laoshi": "bin/req.mjs",
     "req": "bin/req.mjs",

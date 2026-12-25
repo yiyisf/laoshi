@@ -5,10 +5,11 @@
 // list` and `laoshi docs --help` start. CI runs it on Linux and Windows; the release runs it on the
 // package it publishes.
 //
-//   node scripts/check-package.mjs [--tgz <file>] [--require-docs] [--keep]
+//   node scripts/check-package.mjs [--tgz <file>] [--require-docs] [--previous <version|tag>] [--keep]
 //
 // --tgz           check this package instead of packing the checkout
 // --require-docs  the package must carry the docs site (site-dist/), as a release does
+// --previous      also: that published version → this package → back to it → this package again
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -19,7 +20,7 @@ import { parseArgs } from "node:util";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const NAME = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).name;
 const WINDOWS = process.platform === "win32";
-const { values: args } = parseArgs({ options: { tgz: { type: "string" }, "require-docs": { type: "boolean", default: false }, keep: { type: "boolean", default: false } } });
+const { values: args } = parseArgs({ options: { tgz: { type: "string" }, "require-docs": { type: "boolean", default: false }, previous: { type: "string" }, keep: { type: "boolean", default: false } } });
 
 let failures = 0;
 const ok = (text) => console.log(`✓ ${text}`);
@@ -43,7 +44,7 @@ const prefix = path.join(work, "prefix");
 fs.mkdirSync(home);
 fs.mkdirSync(prefix);
 // Isolate from any real Paseo daemon running on the developer's machine (same idea as fake-dsh below).
-const env = { ...process.env, HOME: home, USERPROFILE: home, LAOSHI_PASEO_BIN: "" };
+const env = { ...process.env, HOME: home, USERPROFILE: home, LAOSHI_PASEO_BIN: "", LAOSHI_UPDATE: "off" };
 for (const key of ["LAOSHI_HOME", "REQ_KIT_HOME", "DSH_HOME", "LAOSHI_DOCS_DIR", "REQ_KIT_DOCS_DIR"]) delete env[key];
 
 try {
@@ -109,6 +110,53 @@ try {
   evalRun.code === 0 && fs.existsSync(path.join(evalOut, "results.json")) ? ok("laoshi eval --reference（评估用例随安装包提供）") : fail("laoshi eval --reference", evalRun.out);
   const docsHelp = node([req, "docs", "--help"], { env });
   docsHelp.code === 0 ? ok("laoshi docs --help") : fail("laoshi docs --help", docsHelp.out);
+
+  // Updates put versions side by side; the command on PATH follows, and going back needs no network.
+  const record = (home_) => JSON.parse(fs.readFileSync(path.join(home_, "install.json"), "utf8"));
+  const side = (root) => path.resolve(root).startsWith(path.join(home, ".laoshi", "versions"));
+  const upgraded = node([req, "upgrade", "--spec", tgz], { env });
+  const after = node([req, "version"], { env });
+  upgraded.code === 0 && side(record(path.join(home, ".laoshi")).root) && after.out.includes(path.join(".laoshi", "versions"))
+    ? ok("laoshi upgrade：新版本装在 versions/ 中，PATH 上的命令转到它")
+    : fail("laoshi upgrade", `${upgraded.out}${after.out}`);
+  const back = node([req, "update", "rollback"], { env });
+  back.code === 0 && !side(record(path.join(home, ".laoshi")).root) ? ok("laoshi update rollback") : fail("laoshi update rollback", back.out);
+
+  // What people on the last release go through: npm install over it, then updates and back.
+  if (args.previous) {
+    const oldPrefix = path.join(work, "previous");
+    const oldUser = path.join(work, "previous-user");
+    fs.mkdirSync(oldPrefix);
+    fs.mkdirSync(oldUser);
+    const oldEnv = { ...env, HOME: oldUser, USERPROFILE: oldUser };
+    const oldCopy = path.join(oldPrefix, WINDOWS ? "node_modules" : path.join("lib", "node_modules"), ...NAME.split("/"));
+    const oldReq = path.join(oldCopy, "bin", "req.mjs");
+    const versionOf = () => record(path.join(oldUser, ".laoshi")).version;
+    let before = null;
+    const steps = [
+      ["安装上一版", () => npm(["install", "-g", "--prefix", oldPrefix, "--no-audit", "--no-fund", `${NAME}@${args.previous}`], { env: oldEnv })],
+      ["上一版 laoshi install", () => node([oldReq, "install", "--platform", "paseo"], { env: oldEnv })],
+      ["原地换成这个包", () => npm(["install", "-g", "--prefix", oldPrefix, "--no-audit", "--no-fund", tgz], { env: oldEnv })],
+      ["刷新 skill 和插件", () => node([oldReq, "install"], { env: oldEnv })],
+      ["换回上一版", () => node([oldReq, "upgrade", before], { env: oldEnv })],
+      ["再回到这个包", () => node([oldReq, "update", "rollback"], { env: oldEnv })],
+    ];
+    let failed = null;
+    const seen = [];
+    for (const [title, step] of steps) {
+      const r = step();
+      if (r.code !== 0) {
+        failed = [title, r.out];
+        break;
+      }
+      if (fs.existsSync(path.join(oldUser, ".laoshi", "install.json"))) seen.push(versionOf());
+      if (title === "上一版 laoshi install") before = versionOf();
+    }
+    const now = JSON.parse(fs.readFileSync(path.join(copy, "package.json"), "utf8")).version;
+    if (failed) fail(`从 ${args.previous} 升级：${failed[0]}`, failed[1]);
+    else if (seen.at(-2) !== before || seen.at(-1) !== now) fail(`从 ${args.previous} 升级`, `经过的版本：${seen.join(" → ")}`);
+    else ok(`从 ${before} 升级到 ${now}，换回去，再换回来`);
+  }
 
   const uninstall = node([req, "install", "--uninstall"], { env });
   uninstall.code === 0 && !fs.existsSync(paseoSkill) ? ok("laoshi install --uninstall") : fail("laoshi install --uninstall", uninstall.out);
