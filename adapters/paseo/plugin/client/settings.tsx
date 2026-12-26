@@ -28,6 +28,11 @@ function Controls({ settings, theme }: { settings: Ready; theme: PluginSurfacePr
               <SettingsRow label="版本" hint={info.data.kitRoot}>
                 <Text style={{ color: theme.colors.foreground }}>{info.data.kitVersion}</Text>
               </SettingsRow>
+              {info.data.update ? (
+                <SettingsRow label="自动更新" hint={info.data.update.unavailable ?? info.data.update.message ?? "还没有检查过。开启、只提醒或关闭：laoshi update on | notify | off"}>
+                  <Text style={{ color: theme.colors.foreground }}>{info.data.update.unavailable ? "不适用" : { auto: "开启", notify: "只提醒", off: "关闭" }[info.data.update.mode]}</Text>
+                </SettingsRow>
+              ) : null}
               <SettingsRow label="支持的 Paseo" hint={`本机配置目录：${info.data.kitHome}`}>
                 <Text style={{ color: theme.colors.foreground }}>{info.data.paseo ?? "-"}</Text>
               </SettingsRow>

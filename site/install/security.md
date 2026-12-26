@@ -22,6 +22,10 @@ laoshi 的步骤 agent 在本机以免确认模式运行，能执行命令、修
 
 配置方法见[安全护栏](/customize/guards)。团队配置里建议写上生产环境的主机名和地址（`dangerGuard.production`），出现就拦。
 
+## 自动更新
+
+laoshi 默认[自动更新](./upgrade#自动更新)：新版本发布满 24 小时后，从本机配置的 npm 源安装，不逐次询问。需要先由公司审核版本时，改为只提醒（`laoshi update notify`），或在团队配置里写 `"update": { "mode": "off" }`。
+
 ## 运行环境注意事项
 
 - **发起流水线的聊天 agent 需要能访问本机网络。** 流水线进程继承它的运行环境，Paseo 上需要连接 `ws://127.0.0.1:6767`。用 Codex 做聊天 agent 时请使用 `full-access` 模式，沙箱模式可能禁止网络。

@@ -71,7 +71,8 @@ Pi 中写作 `/skill:laoshi`（安装 `paseo-req-kit` 2.0 薄分发包时亦兼�
 | `laoshi plugin install [--yes] \| status \| remove` | 管理 Paseo 需求插件（自动部署、加载与卸载） |
 | `laoshi migrate [--apply \| --rollback] [--from <目录>] [--to <目录>]` | 从 `req-kit` 1.x（`~/.req-kit`）预览、迁移到 `~/.laoshi` 或无损回滚 |
 | `laoshi reply <需求> <回复>` | 把回答或方案意见转给需求的对话（插件"等你处理"用它） |
-| `laoshi upgrade [版本] [--registry <地址>]` | 从 npm 升级到最新版本（或指定版本，也用于回退），再运行新版本的 `laoshi install` |
+| `laoshi upgrade [版本] [--registry <地址>]` | 从 npm 升级到最新版本（或指定版本，也用于换回旧版本），并刷新全部平台的 skill 和插件；运行中的流水线继续用原来的版本 |
+| `laoshi update [check\|now\|rollback\|on\|notify\|off]` | [自动更新](/install/upgrade#自动更新)：查看状态、检查、立即更新、换回上一个版本、开启、只提醒、关闭 |
 | `laoshi check` | 检查安装状态 |
 | `laoshi notify-test [--type …]` | 给配置的外部通知（如企业 IM）发一条测试消息 |
 | `laoshi version` | 显示版本和安装位置 |

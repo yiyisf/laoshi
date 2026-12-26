@@ -30,7 +30,9 @@ if (a === "--version") {
   process.stdout.write("daemon started\n");
 } else if (a === "plugin" && b === "ls") {
   const state = read();
-  out((state.plugins ?? []).map((p) => ({ ...p, status: state.pluginsEnabled ? p.status : "disabled" })));
+  // FAKE_PASEO_BAD_PLUGIN: the plugin version this Paseo cannot run.
+  const bad = (p) => process.env.FAKE_PASEO_BAD_PLUGIN && JSON.parse(fs.readFileSync(`${p.path}/package.json`, "utf8")).version === process.env.FAKE_PASEO_BAD_PLUGIN;
+  out((state.plugins ?? []).map((p) => ({ ...p, ...(bad(p) ? { status: "failed", error: "cannot load" } : { status: state.pluginsEnabled ? p.status : "disabled" }) })));
 } else if (a === "plugin" && (b === "install" || b === "add")) {
   const state = read();
   if (!fs.existsSync(`${c}/paseo-plugin.json`)) fail(`No paseo-plugin.json in ${c}`);

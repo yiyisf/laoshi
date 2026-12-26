@@ -218,6 +218,15 @@ const CATALOG: Array<{ id: string; title: string; description: string; keys: Rec
       daemonPasswordEnv: { label: "daemon 密码的环境变量", description: "daemon 设置了密码时，从这个环境变量读取（这里只显示变量名）。" },
       teamConfig: { label: "团队配置", description: "团队共用的配置文件。", display: (v) => (v ? String(v) : "未使用") },
       requiredVersion: { label: "版本要求", description: "团队或项目要求的 laoshi 版本范围。", display: (v) => (v ? String(v) : "无") },
+      update: {
+        label: "自动更新",
+        description: "laoshi 有新版本时怎么处理；程序、skill 和插件一起更新。",
+        display: (v) => {
+          const u = v as PipelineConfig["update"];
+          if (u.mode === "off") return "关";
+          return `${u.mode === "auto" ? `自动安装，发布满 ${u.delayHours} 小时后` : "只提醒"}${u.channel === "beta" ? "（测试版）" : ""}`;
+        },
+      },
       policy: {
         label: "组织策略（只报告）",
         description: "仅安装级可配置：检查必选门禁、模型白名单、预算与审批约定，只记录和报告偏离，不阻断运行。",

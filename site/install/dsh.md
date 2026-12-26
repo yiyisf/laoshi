@@ -35,7 +35,7 @@ npx -y --registry=https://npm.example.internal/ @yiyi_zhang/laoshi@latest instal
 | `--board-port <端口>` | 固定需求看板监听的本地端口（默认自动分配） |
 
 ::: tip 升级
-用 `laoshi upgrade`，插件会被完整覆盖、挂载配置自动更新（保留 `approvals` 等原有设置），不需要先卸载旧插件。其他选项、升级和卸载见[安装](/install/)和[体检、升级与卸载](/install/upgrade)。
+laoshi 会[自动更新](./upgrade#自动更新)，新插件在重启 dsh 后生效。手动升级用 `laoshi upgrade`，插件会被完整覆盖、挂载配置自动更新（保留 `approvals` 等原有设置），不需要先卸载旧插件。其他选项、升级和卸载见[安装](/install/)和[体检、升级与卸载](/install/upgrade)。
 :::
 
 ## 选择模型

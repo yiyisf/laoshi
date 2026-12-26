@@ -71,18 +71,46 @@ function pluginMatches(srcDir, dstDir) {
   }
 }
 
-/** Installs and mounts laoshi's dsh plugin. */
-export function setup({ kit, args, config, env = process.env, dry, report }) {
+/** The copy of the plugin a dsh profile depends on: a fixed place, whichever version is in use. */
+const stagedPlugin = (home) => path.join(home, "dsh-plugin");
+
+function copyPlugin(from, to) {
+  fs.rmSync(to, { recursive: true, force: true });
+  fs.cpSync(from, to, { recursive: true });
+}
+
+/**
+ * Replaces an installed plugin's files one by one, each through a rename: dsh may be running, and
+ * pnpm may have hard-linked them to their source. dsh runs the new files after its next start.
+ */
+function overwritePlugin(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const name of fs.readdirSync(from)) {
+    const tmp = path.join(to, `.${name}.${process.pid}.tmp`);
+    fs.copyFileSync(path.join(from, name), tmp);
+    fs.renameSync(tmp, path.join(to, name));
+  }
+}
+
+/** Installs and mounts laoshi's dsh plugin; with --refresh, only new files for one that is there. */
+export function setup({ kit, args, config, env = process.env, dry, report, home }) {
   const dshHome = dshHomeOf(args, config, env);
   const profile = args.profile ?? config?.platform?.dsh?.profile ?? "web";
   const approvals = args.approvals ?? "ask";
   if (!["ask", "allow"].includes(approvals)) throw new Error("--approvals 只能是 ask 或 allow");
   if (!fs.existsSync(dshHome)) report("warn", `dsh 的目录 ${dshHome} 还不存在`, "先启动一次 dsh，或用 --dsh-home 指定");
   const profileDir = path.join(dshHome, "profiles", profile);
-  const plugin = path.join(kit, "adapters", "dsh", "plugin");
+  const shipped = path.join(kit, "adapters", "dsh", "plugin");
+  const plugin = stagedPlugin(home);
   const installed = path.join(profileDir, "node_modules", "laoshi-dsh-plugin");
   let added = false;
-  if (!dry) {
+  if (args.refresh && !fs.existsSync(installed)) {
+    report("info", "没有装过 laoshi 的 dsh 插件，更新时不新装（需要时运行 laoshi install --platform dsh）");
+    return [];
+  }
+  if (!dry) copyPlugin(shipped, plugin);
+  if (!dry && args.refresh) overwritePlugin(plugin, installed);
+  else if (!dry) {
     if (fs.existsSync(installed) || hasProfileDep(profileDir)) {
       try {
         runDsh(args, env, dshHome, ["plugin", "--profile", profile, "remove", "laoshi-dsh-plugin"]);
@@ -106,7 +134,7 @@ export function setup({ kit, args, config, env = process.env, dry, report }) {
       fs.cpSync(plugin, installed, { recursive: true });
     }
   }
-  report("ok", added ? `已用 dsh plugin add 把 laoshi 的插件装进 profile ${profile}` : `laoshi 的插件放到 ${installed}`);
+  report("ok", args.refresh ? "laoshi 的 dsh 插件文件已更新，重启 dsh 后生效" : added ? `已用 dsh plugin add 把 laoshi 的插件装进 profile ${profile}` : `laoshi 的插件放到 ${installed}`);
 
   const patchFile = path.join(profileDir, "cordis.patch.yml");
   // dsh writes the file with an empty flow list ("[]"); entries go into a block list instead.
@@ -221,7 +249,7 @@ function upgradeCordisPatch(current, { kitRoot, enableBoard, boardPort }) {
 }
 
 /** Removes laoshi's dsh plugin and its mount. */
-export function uninstall({ args, config, env = process.env, report }) {
+export function uninstall({ args, config, env = process.env, report, home }) {
   const dshHome = dshHomeOf(args, config, env);
   const profile = args.profile ?? config?.platform?.dsh?.profile ?? "web";
   const profileDir = path.join(dshHome, "profiles", profile);
@@ -234,6 +262,7 @@ export function uninstall({ args, config, env = process.env, report }) {
     }
   }
   fs.rmSync(installed, { recursive: true, force: true });
+  if (home) fs.rmSync(stagedPlugin(home), { recursive: true, force: true });
   const patchFile = path.join(profileDir, "cordis.patch.yml");
   if (fs.existsSync(patchFile)) {
     const text = fs.readFileSync(patchFile, "utf8").replace(/- insert:\n\s+- id: laoshi-dsh\n(?:\s{6,}.*\n?)*/m, "");

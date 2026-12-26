@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { programHome as programHomeOf } from "../../bin/versions.mjs";
 
 // Where things live.
 //
@@ -32,15 +33,13 @@ export function kitHome(env: NodeJS.ProcessEnv = process.env): string {
 export type HomeSource = "LAOSHI_HOME" | "REQ_KIT_HOME" | "default" | "legacy" | "program";
 
 /**
- * The install root this program was installed into with npm (`npm install --prefix <root>/npm`,
- * as the one-step install does when the global directory is not writable): the root, when it has
- * an install-level config. Platforms whose home directory does not last (a new machine per chat
- * turn) find the install root this way without LAOSHI_HOME.
+ * The install root this program was installed into with npm (<root>/npm, as the one-step install
+ * does when the global directory is not writable, or <root>/versions/<v>, as updates do): the root,
+ * when it has an install-level config. Platforms whose home directory does not last (a new machine
+ * per chat turn) find the install root this way without LAOSHI_HOME.
  */
 export function programHome(kitRoot: string = KIT_ROOT): string | null {
-  const m = /^(.*)[\\/]npm[\\/](?:lib[\\/])?node_modules[\\/]/.exec(kitRoot);
-  if (!m) return null;
-  return fs.existsSync(path.join(m[1], "config.json")) ? m[1] : null;
+  return programHomeOf(kitRoot);
 }
 
 /** The install root and how it was chosen (for doctor). */

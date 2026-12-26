@@ -26,7 +26,8 @@ import { resultText, stepName } from "./control.js";
 import { FEATURES_DIR, findWorktreeRun, listFeatures, resolveFeatureArg, summarize } from "./features.js";
 import { readOwner } from "./handover.js";
 import { apiHistory } from "./history.js";
-import { defaultConfigPath, KIT_ROOT, kitVersion } from "./locations.js";
+import { updateSummary } from "../../bin/update.mjs";
+import { defaultConfigPath, KIT_ROOT, kitHome, kitVersion } from "./locations.js";
 import { configView } from "./config-view.js";
 import { pruneIndex, readIndex, registerRequirement, requirementKey } from "./records.js";
 import { listWorktreeRecords } from "./worktree.js";
@@ -622,6 +623,7 @@ export function apiMain(argvIn: string[], cwd = process.cwd()): unknown {
         apiSchema: API_SCHEMA,
         // platform-name: field of the external contract (contracts/cli-json.md, schema 1)
         paseo: (JSON.parse(fs.readFileSync(path.join(KIT_ROOT, "package.json"), "utf8")) as { reqKit?: { paseo?: string } }).reqKit?.paseo ?? null,
+        update: updateSummary(kitHome()),
         featuresDir: FEATURES_DIR.split(path.sep).join("/"),
       };
     case "list":

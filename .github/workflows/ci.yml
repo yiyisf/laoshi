@@ -81,7 +81,8 @@ jobs:
       - name: Package
         if: always()
         shell: bash
-        run: node scripts/check-package.mjs
+        # Also from the last release to this package, back, and again (ADR 0009).
+        run: node scripts/check-package.mjs --previous latest
       - name: Commands start on Windows
         if: always()
         shell: bash

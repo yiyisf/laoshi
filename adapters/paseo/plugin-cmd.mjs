@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { programHome } from "../../bin/versions.mjs";
 
 export const PLUGIN_ID = "laoshi";
 const OLD_PLUGIN_ID = "req-kit";
@@ -25,9 +26,7 @@ const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 export function kitHome(env = process.env, kitRoot = KIT_ROOT) {
   const override = env.LAOSHI_HOME?.trim();
   if (override) return path.resolve(override);
-  const m = /^(.*)[\\/]npm[\\/](?:lib[\\/])?node_modules[\\/]/.exec(kitRoot);
-  if (m && fs.existsSync(path.join(m[1], "config.json"))) return m[1];
-  return path.join(os.homedir(), ".laoshi");
+  return programHome(kitRoot) ?? path.join(os.homedir(), ".laoshi");
 }
 
 export function stagedDir(home = kitHome()) {
@@ -197,7 +196,8 @@ export function removePlugin({ env = process.env } = {}) {
 
 /**
  * After laoshi is installed or upgraded (laoshi install): if the plugin was installed,
- * refresh its files from that version and reload it. Quiet and best effort.
+ * refresh its files from that version and reload it. Best effort: returns whether the files were
+ * refreshed; `log(message, fine)` says whether Paseo runs them.
  */
 export function refreshPlugin({ kitRoot = KIT_ROOT, env = process.env, log = () => {} } = {}) {
   const home = kitHome(env);
@@ -205,13 +205,24 @@ export function refreshPlugin({ kitRoot = KIT_ROOT, env = process.env, log = () 
   try {
     stagePlugin(kitRoot, home);
   } catch (error) {
-    log(`没能更新 Paseo 插件的文件：${error.message}`);
+    log(`没能更新 Paseo 插件的文件：${error.message}`, false);
     return false;
   }
   const cmd = paseoCommand(env);
   const r = cmd ? paseo(cmd, ["plugin", "reload", PLUGIN_ID, "--json"], env) : null;
-  log(r?.ok ? "Paseo 插件已更新到这个版本" : `Paseo 插件的文件已更新；在 Paseo 中重新加载它：paseo plugin reload ${PLUGIN_ID}（或 设置 → Plugins）`);
+  const entry = r?.ok ? pluginEntry(cmd, env).entry : null;
+  if (entry && entry.status !== "running" && entry.error) log(`Paseo 插件的文件已更新，但 Paseo 没能运行它：${entry.error}`, false);
+  else if (r?.ok) log("Paseo 插件已更新到这个版本");
+  else log(`Paseo 插件的文件已更新；在 Paseo 中重新加载它：paseo plugin reload ${PLUGIN_ID}（或 设置 → Plugins）`, false);
   return true;
+}
+
+/** For the updater: the plugin's status in Paseo; null when there is none, or Paseo cannot be asked. */
+export function pluginState({ env = process.env } = {}) {
+  if (!fs.existsSync(path.join(stagedDir(kitHome(env)), "paseo-plugin.json"))) return null;
+  const cmd = paseoCommand(env);
+  const entry = cmd ? pluginEntry(cmd, env).entry : null;
+  return entry ? { status: entry.status, error: entry.error ?? null } : null;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

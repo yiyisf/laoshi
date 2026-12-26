@@ -87,7 +87,7 @@ jobs:
         shell: bash
       - run: npm test
         shell: bash
-      - run: node scripts/check-package.mjs
+      - run: node scripts/check-package.mjs --previous latest
         shell: bash
 
   release:
@@ -137,7 +137,7 @@ jobs:
           mv ./*laoshi-"$TAG".tgz package.tgz
           ls -l package.tgz
       - name: Check the package as users install it
-        run: node scripts/check-package.mjs --tgz package.tgz --require-docs
+        run: node scripts/check-package.mjs --tgz package.tgz --require-docs --previous latest
       # For machines without any npm registry (site/install/offline.md).
       - name: Offline package for Windows
         run: |

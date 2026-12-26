@@ -105,7 +105,22 @@
 | `daemonPasswordEnv` | `PASEO_DAEMON_PASSWORD` | 存放 daemon 密码的环境变量名（Paseo） |
 | `teamConfig` | `null` | 团队配置文件的路径 |
 | `requiredVersion` | `null` | 团队或项目期望的 laoshi 版本范围，例如 `">=0.1.0 <1"`；只提醒不阻止 |
+| `update` | 见下 | [自动更新](#自动更新)，只能写在本机或团队配置中 |
 | `waitChunkSeconds`、`permissionPollSeconds` | 600、30 | 等待步骤 agent 的分段长度、检查权限批准的间隔 |
+
+### 自动更新
+
+```json
+{ "update": { "mode": "auto", "channel": "latest", "delayHours": 24 } }
+```
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `update.mode` | `auto` | `auto` 自动安装；`notify` 只提醒；`off` 不检查。也可以运行 `laoshi update on`、`notify`、`off` |
+| `update.channel` | `latest` | `latest` 正式版；`beta` 同时接收测试版 |
+| `update.delayHours` | 24 | 新版本发布多少小时后才自动安装；`laoshi update now` 不受限制 |
+
+环境变量 `LAOSHI_UPDATE`（`auto`、`notify`、`off`）优先于配置；设置了 `CI` 的环境中不检查。说明见[自动更新](/install/upgrade#自动更新)。
 
 ## 组织治理策略（0.4，仅限本机或团队配置）
 

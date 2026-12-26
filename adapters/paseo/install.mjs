@@ -27,12 +27,24 @@ export function skillTargets() {
   return roots;
 }
 
-export async function setup({ kit, args = {}, dry, report, home }) {
+/**
+ * `recorded` is this platform's entry in install.json before this run, `entry` the one being
+ * written. --no-plugin is remembered: later upgrades must not install the plugin (which would also
+ * turn on Paseo's switch for unsandboxed plugins). An update (--refresh, or an install without
+ * --platform) only refreshes a plugin that is already there.
+ */
+export async function setup({ kit, args = {}, dry, report, home, recorded = null, entry = {} }) {
   const { installPlugin, refreshPlugin, stagedDir } = await import(pathToFileURL(path.join(kit, "adapters", "paseo", "plugin-cmd.mjs")).href);
-  if (args["no-plugin"]) {
-    report("info", "已按 --no-plugin 跳过 Paseo 需求插件（之后可运行 laoshi plugin install 安装）");
+  const staged = fs.existsSync(path.join(stagedDir(home), "paseo-plugin.json"));
+  if (args["with-plugin"]) entry.noPlugin = false;
+  else if (args["no-plugin"]) entry.noPlugin = true;
+  // Installed by hand since (`laoshi plugin install`): the plugin is wanted again.
+  else if (entry.noPlugin && staged) entry.noPlugin = false;
+  if (entry.noPlugin) {
+    report("info", args["no-plugin"] ? "已按 --no-plugin 跳过 Paseo 需求插件（之后可运行 laoshi plugin install 安装）" : "没有装 Paseo 需求插件（安装时选择了 --no-plugin；需要时运行 laoshi plugin install）");
+  } else if (!staged && !dry && !args["with-plugin"] && (args.refresh || (!args.platform && recorded))) {
+    report("info", "没有装过 Paseo 需求插件，升级时不新装（需要时运行 laoshi plugin install）");
   } else {
-    const staged = fs.existsSync(path.join(stagedDir(home), "paseo-plugin.json"));
     if (dry) {
       if (staged) {
         report("ok", args.check ? "Paseo 需求插件文件已就绪（升级或重新安装时自动同步刷新）" : "将刷新 Paseo 需求插件文件并重新加载");
@@ -43,7 +55,7 @@ export async function setup({ kit, args = {}, dry, report, home }) {
       }
     } else if (staged) {
       // Installed before: refresh its files from this version and reload it in Paseo.
-      refreshPlugin({ kitRoot: kit, env: { ...process.env, LAOSHI_HOME: home }, log: (m) => report("ok", m) });
+      refreshPlugin({ kitRoot: kit, env: { ...process.env, LAOSHI_HOME: home }, log: (m, fine = true) => report(fine ? "ok" : "warn", m) });
     } else {
       const code = await installPlugin({ yes: true, kitRoot: kit, env: { ...process.env, LAOSHI_HOME: home } });
       if (code === 0) report("ok", "已安装 Paseo 需求插件");

@@ -23,21 +23,47 @@ laoshi doctor                 # 在项目目录中：再检查这个项目
 
 Paseo 另有冒烟测试（在程序目录中运行）：`npm run smoke -- check` 启动两个角色各一个小 agent，确认能写文件、能执行命令、不停下等权限。
 
-## 升级和回退
+## 自动更新
 
-一条命令同时升级 laoshi 和全部已装平台的 skill、插件：
+默认开启：laoshi 每天检查一次新版本，发布满 24 小时后在后台装好，并同时更新全部已装平台的 skill 和插件。更新后，下一次运行 `laoshi` 命令时会提示一次。
+
+```sh
+laoshi update            # 查看版本、设置和上次结果
+laoshi update check      # 只检查，不安装
+laoshi update now        # 不等了，现在更新
+laoshi update rollback   # 换回上一个版本
+laoshi update notify     # 有新版本时只提醒
+laoshi update off        # 关闭
+laoshi update on         # 重新开启
+```
+
+- **不影响正在做的需求**：新旧版本并存，运行中的流水线继续用原来的版本。
+- **出问题会自动换回**：新版本不能启动，或者原来正常的 Paseo 插件不能运行时，换回原来的版本，并且不再自动安装有问题的版本。
+- **不会自动降级**，也不会装上你没有选择的插件（安装时写了 `--no-plugin`）。你换回旧版本后，要等更新的版本发布才会再自动更新。
+
+| 平台 | 更新后 |
+| --- | --- |
+| Paseo | 插件自动重载，不用操作 |
+| DeepSeek Harness | 新插件在**下次重启 dsh** 后生效；`laoshi doctor` 会提醒 |
+| 命令行 agent | 运行 `laoshi` 命令时顺带检查 |
+| 摸高、离线安装包 | 不自动更新：分别更换专家包、下载新的离线安装包 |
+
+有些新版本不会自动安装，例如不支持本机的平台版本、不符合团队或项目的 `requiredVersion`、需要人工升级。原因见 `laoshi update`。间隔和测试版的设置见[配置参考](/reference/config#自动更新)。
+
+::: warning 0.5.0-beta.1 及更早的版本
+这些版本没有自动更新，要先手动运行一次 `laoshi upgrade`。
+:::
+
+## 手动升级和回退
 
 ```sh
 laoshi upgrade                        # 升级到最新正式版
 laoshi upgrade beta                   # 升级到最新测试版
-laoshi upgrade <版本>                 # 指定版本，也用于回退到旧版本
+laoshi upgrade <版本>                 # 指定版本，也用于换回旧版本
 laoshi upgrade --registry <镜像地址>  # 换 npm 源
 ```
 
-它依次：
-
-1. 检查本机登记的各代码库是否有**正在运行的流水线**。有的话列出项目、需求、当前步骤和进程并中止，以免替换文件影响运行（等待确认、等待回复的需求不受影响）。确需继续时加 `--allow-running`。
-2. 从 npm 装好新版本，再运行新版本的 `laoshi install`，刷新安装记录中的所有平台。配置、项目文件和功能目录不变；插件会被完整覆盖，不需要先卸载旧插件。
+新版本从 npm 装到 `~/.laoshi/versions/<版本>/`，再由它刷新所有平台的 skill 和插件。配置、项目文件和功能目录不变，不需要先卸载旧插件。不再使用的版本两周后自动清理。
 
 ## 卸载
 

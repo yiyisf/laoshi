@@ -22,7 +22,8 @@ laoshi doctor --no-project
 
 | 选项 | 含义 |
 | --- | --- |
-| `--no-plugin` | 跳过需求插件的部署和加载（旧写法 `--with-plugin` 仍兼容） |
+| `--no-plugin` | 不装需求插件，以后升级也不会装 |
+| `--with-plugin` | 之前选了 `--no-plugin`，现在要装上 |
 
 ## 在对话里使用
 
@@ -52,7 +53,7 @@ laoshi plugin remove            # 移除插件
 ```
 
 - 插件文件放在 `<安装根>/paseo-plugin`。安装时 daemon 没有运行、或没有 `paseo` 命令（桌面版 Paseo 管理的 daemon）时，文件照样就绪：启动 Paseo 后运行 `laoshi plugin install`，或在 Paseo 的 设置 → Plugins 中手动填入这个目录。
-- 每次 `laoshi install`、`laoshi upgrade` 都会刷新并重载插件。
+- 每次 `laoshi install`、`laoshi upgrade` 和[自动更新](./upgrade#自动更新)都会刷新并重载插件。
 - 插件只在本机运行 `laoshi api`，不连接外部服务；插件设置里可以打开"只读"，只看不改。
 - 插件每 5 分钟检查本机所有需求，发现"运行中但后台进程已不在"的会自动继续（只读时不做）。
 - 安装时用了非默认的 `--home` 时，要让 Paseo daemon 的环境中有对应的 `LAOSHI_HOME`，或在 Paseo 的 设置 → 插件 → laoshi 中填写安装根。

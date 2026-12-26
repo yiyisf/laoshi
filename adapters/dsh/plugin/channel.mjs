@@ -27,5 +27,5 @@ export function channelPaths(home = dshHome()) {
     // (the token, not the path, is what keeps other users out).
     if (Buffer.byteLength(socket) > 100) socket = path.join(os.tmpdir(), `laoshi-dsh-${tag}.sock`);
   }
-  return { dir, socket, token: path.join(dir, "token"), log: path.join(dir, "plugin.log") };
+  return { dir, socket, token: path.join(dir, "token"), log: path.join(dir, "plugin.log"), info: path.join(dir, "plugin.json") };
 }

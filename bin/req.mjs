@@ -7,11 +7,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureVersion } from "./ensure-version.mjs";
 import { findTsxCli } from "./locate.mjs";
+import { maybeStartUpdate, showNotice } from "./update.mjs";
+import { forwardToCurrent, markInUse } from "./versions.mjs";
 
 const kitRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { name: packageName, version } = JSON.parse(fs.readFileSync(path.join(kitRoot, "package.json"), "utf8"));
 // The version a platform's skills ask for (LAOSHI_WANT_VERSION): installed first when different.
 ensureVersion({ kitRoot, version, packageName, script: fileURLToPath(import.meta.url), argv: process.argv.slice(2) });
+// The copy npm put on PATH hands over to the version updates have installed since.
+if (process.argv[2] !== "install") forwardToCurrent(kitRoot, "req.mjs", process.argv.slice(2));
+markInUse(kitRoot);
+const nested = Boolean(process.env.LAOSHI_NO_NOTICE);
+process.env.LAOSHI_NO_NOTICE = "1";
 const tsxCli = findTsxCli(kitRoot) ?? path.join(kitRoot, "node_modules", "tsx", "dist", "cli.mjs");
 const launcher = path.join(kitRoot, "bin", "start-pipeline.mjs");
 
@@ -91,8 +98,10 @@ const HELP = `laoshi ${version}（${kitRoot}）
                                安装或更新：配置、按平台渲染的 skill、平台插件；省略 --platform 时更新全部已安装平台
   laoshi install --check    只检查会做什么，不改动
   laoshi install --uninstall   移除 laoshi 安装的 skill 和插件（保留安装根）
-  laoshi upgrade [版本] [--registry <npm 源>] [--allow-running]
-                               升级到最新版本（或指定版本），升级前检查运行中的流水线，并刷新全部已并存平台；回到旧版本：laoshi upgrade <旧版本>
+  laoshi upgrade [版本] [--registry <npm 源>]
+                               升级到最新版本（或指定版本），并刷新全部已装平台的 skill 和插件；运行中的流水线继续用原来的版本
+  laoshi update [check|now|rollback|on|notify|off]
+                               自动更新：查看状态、立即更新、换回上一个版本、开启、只提醒、关闭
   laoshi docs [--port <端口>] [--no-open]
                                在本机打开这个版本的文档站点（不需要外网）
   laoshi doctor [--no-project] 体检：安装、配置、平台、当前项目
@@ -196,8 +205,11 @@ switch (command) {
     code = needTsx() ? node([tsxCli, path.join(kitRoot, "engine", "src", "configure.ts"), ...rest]) : 1;
     break;
   case "upgrade":
-    // The newest (or the given) version from npm, then its `laoshi install`: bin/bootstrap.mjs.
-    code = node([path.join(kitRoot, "bin", "bootstrap.mjs"), "--spec", `${packageName}@${rest[0] && !rest[0].startsWith("-") ? rest.shift() : "latest"}`, ...rest]);
+    // The newest (or the given) version from npm, next to this one, then its `laoshi install`.
+    code = node([path.join(kitRoot, "bin", "update.mjs"), "upgrade", ...rest]);
+    break;
+  case "update":
+    code = node([path.join(kitRoot, "bin", "update.mjs"), ...rest]);
     break;
   case "check":
     code = node([path.join(kitRoot, "bin", "install.mjs"), "--check", ...rest]);
@@ -305,4 +317,9 @@ switch (command) {
     console.error(HELP);
     code = 2;
 }
+// Look for a new version when a check is due: in the background, and never from commands whose
+// output programs read, except the plugin's five-minute watchdog.
+const forPrograms = command === "api" || command === "mcp";
+if (!nested && !forPrograms && !["update", "upgrade"].includes(command)) showNotice(kitRoot, { ...process.env, LAOSHI_NO_NOTICE: "" });
+if (!["update", "upgrade", "help", "--help", "-h", "version", "--version", "-v"].includes(command) && (!forPrograms || rest[0] === "watchdog")) maybeStartUpdate(kitRoot);
 process.exit(code);
