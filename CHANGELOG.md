@@ -2,7 +2,9 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
-## 0.5.0-beta.2 - 未发布
+## 0.5.0-beta.2 - 2026-12-26
+
+测试版（npm `beta` 标签，GitHub Pre-release）：试用自动更新。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
 
 ### 使用者会看到的变化
 
@@ -19,6 +21,11 @@ laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题
 
 - 已安装的版本没有自动更新，要**手动升级一次**：`laoshi upgrade beta`（正式版发布后用 `laoshi upgrade`）。之后默认自动更新；不需要时运行 `laoshi update off`。
 - dsh 上，更新后的插件在重启 dsh 后生效。
+- 默认只自动更新到正式版。要继续自动收到测试版，在 `~/.laoshi/config.json` 中加上 `"update": { "channel": "beta" }`。
+
+### 使用前要知道
+
+- 自动更新在 Linux 和 Windows 上用真实的 npm 包测过升级和换回；真实的 dsh 运行时更新还没有验证（内网验证清单 V12），遇到问题请附上 `~/.laoshi/logs/update.log`。
 
 ## 0.5.0-beta.1 - 2026-12-25
 
