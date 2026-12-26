@@ -1,11 +1,12 @@
 // `laoshi install` (bin/install.mjs): the install root, skills rendered for the platform into its
 // skills directories without overwriting anyone else's, the platform's setup, and uninstall.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const INSTALL = path.join(ROOT, "bin", "install.mjs");
@@ -347,6 +348,36 @@ test("更新时刷新 dsh 插件（--refresh）：不调用 dsh 命令，逐个�
   const none = install(home, [...args.slice(2), "--refresh"]);
   assert.equal(none.code, 0, none.out);
   assert.equal(fs.existsSync(plugin), false);
+});
+
+test("更新时刷新 dsh 插件：另一个进程已经加载并正在使用插件时也能替换（近似运行中的 dsh）", async () => {
+  const { base, home } = machine();
+  const dshHome = path.join(base, "dsh");
+  const plugin = path.join(dshHome, "profiles", "web", "node_modules", "laoshi-dsh-plugin");
+  fs.mkdirSync(path.join(dshHome, "profiles", "web"), { recursive: true });
+  const fakeDsh = path.join(base, "fake-dsh.mjs");
+  fs.writeFileSync(fakeDsh, "process.exit(1);\n");
+  const args = ["--dsh-home", dshHome, "--dsh-bin", fakeDsh];
+  const first = install(home, ["--platform", "dsh", ...args]);
+  assert.equal(first.code, 0, first.out);
+  fs.appendFileSync(path.join(plugin, "index.mjs"), "\n// old version\n");
+  // Like a host: the plugin is loaded, and its directory is the working directory.
+  const entry = pathToFileURL(path.join(plugin, "index.mjs")).href;
+  const host = spawn(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(entry)}); console.log("loaded"); setInterval(() => {}, 1000);`], { cwd: plugin, stdio: ["ignore", "pipe", "inherit"] });
+  const exited = new Promise((resolve) => host.on("exit", resolve));
+  try {
+    const loaded = await Promise.race([new Promise((resolve) => host.stdout.once("data", (d) => resolve(String(d).trim()))), exited]);
+    assert.equal(loaded, "loaded");
+    const refreshed = install(home, [...args, "--refresh"]);
+    assert.equal(refreshed.code, 0, refreshed.out);
+    assert.equal(host.exitCode, null, "使用插件的进程还在运行");
+    for (const f of ["index.mjs", "client.js", "channel.mjs", "package.json"]) {
+      assert.equal(fs.readFileSync(path.join(plugin, f), "utf8"), fs.readFileSync(path.join(ROOT, "adapters", "dsh", "plugin", f), "utf8"), f);
+    }
+  } finally {
+    host.kill("SIGKILL");
+    await exited;
+  }
 });
 
 test("多平台并存（paseo + dsh）省略 --platform 时一次刷新全部已安装平台的 skill 与插件", () => {
