@@ -249,7 +249,20 @@ function takeLock(home) {
       // A lock without a readable holder is being written right now, unless it is old.
       const stale = holder ? !pidAlive(holder.pid) : Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) > 60_000;
       if (!stale) return null;
-      fs.rmSync(file, { force: true });
+      // Another process may be replacing the same stale lock: take it away by renaming, and put it
+      // back when it turns out to be that process's new one.
+      const taken = `${file}.${process.pid}`;
+      try {
+        fs.renameSync(file, taken);
+      } catch {
+        return null;
+      }
+      const got = readJson(taken);
+      if (got && got.pid !== holder?.pid && pidAlive(got.pid)) {
+        fs.renameSync(taken, file);
+        return null;
+      }
+      fs.rmSync(taken, { force: true });
     }
   }
   return null;

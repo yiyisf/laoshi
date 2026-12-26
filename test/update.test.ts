@@ -153,6 +153,15 @@ test("自动更新：程序、skill、插件一起换到新版本；PATH 上的�
   assert.match(m.laoshi("version").out, /laoshi 1\.1\.0/);
   assert.equal(JSON.parse(m.laoshi("api", "version").stdout).data.update.status, "updated");
 
+  // What a command starts (a pipeline, its agents) finds the version in use through PATH too.
+  const probe = path.join(m.kitOf("1.1.0"), "bin", "install.mjs.probe");
+  const doctor = path.join(m.kitOf("1.1.0"), "bin", "req-doctor.mjs");
+  const original = fs.readFileSync(doctor, "utf8");
+  fs.writeFileSync(doctor, `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(probe)}, String(process.env.LAOSHI_NO_FORWARD ?? ""));\n`);
+  m.laoshi("doctor");
+  fs.writeFileSync(doctor, original);
+  assert.equal(fs.readFileSync(probe, "utf8"), "", "转发的标记不传给子进程");
+
   const back = m.laoshi("update", "rollback");
   assert.equal(back.code, 0, back.out);
   assert.equal(m.current(), "1.0.0");

@@ -187,6 +187,7 @@ export function forwardToCurrent(kitRoot, script, argv, env = process.env) {
   if (!fs.existsSync(target)) return;
   // Back on a version from before `laoshi update`: this copy still knows how to leave it.
   if (["update", "upgrade"].includes(argv[0]) && !fs.existsSync(path.join(current.root, "bin", "update.mjs"))) return;
-  const r = spawnSync(process.execPath, [target, ...argv], { stdio: "inherit", windowsHide: true, env: { ...env, LAOSHI_NO_FORWARD: "1" } });
+  // The target is in versions/, so it never forwards again: nothing to mark in the environment.
+  const r = spawnSync(process.execPath, [target, ...argv], { stdio: "inherit", windowsHide: true, env });
   process.exit(r.status ?? 1);
 }
