@@ -2,7 +2,7 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
-## 0.5.0-beta.3 - 未发布
+## 0.5.0-beta.3 - 2026-12-28
 
 测试版（npm `beta` 标签，GitHub Pre-release）：支持 dsh 0.3，试用总管。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
 
