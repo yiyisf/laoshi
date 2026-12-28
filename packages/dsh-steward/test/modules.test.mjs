@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { makeRequirement } from "../e2e/requirement.mjs";
+import { samePath } from "../lib/git.mjs";
 import { createLaoshi } from "../lib/laoshi.mjs";
 import { recap, search } from "../lib/recap.mjs";
 import { createSettings, projectOf } from "../lib/settings.mjs";
@@ -12,8 +13,15 @@ import { buildTrace, traceText } from "../lib/trace.mjs";
 import { overlaps } from "../lib/view.mjs";
 import { done, fresh, repo, setup, settled, start, T, verdict, write } from "./kit.mjs";
 
+/** A new directory. (mkdirSync's own return value has a \\\\?\\ prefix on Windows.) */
+const folder = (name) => {
+  const dir = fresh(name);
+  fs.mkdirSync(dir);
+  return dir;
+};
+
 test("settings: the page's change wins over the profile's, can be undone, and survives a restart", () => {
-  const file = path.join(fs.mkdirSync(fresh("set"), { recursive: true }), "settings.json");
+  const file = path.join(folder("set"), "settings.json");
   const config = { concurrency: 2, roles: { reviewer: { provider: "p", model: "big" }, builder: { provider: "p", model: "fast" } } };
   const s = createSettings({ file, config });
   assert.deepEqual([s.value.concurrency, s.value.maxRounds, s.value.roles.reviewer.model.model], [2, 3, "big"]);
@@ -29,7 +37,7 @@ test("settings: the page's change wins over the profile's, can be undone, and su
 });
 
 test("settings: wrong values are refused with what to correct, and nothing is saved", () => {
-  const file = path.join(fs.mkdirSync(fresh("set"), { recursive: true }), "settings.json");
+  const file = path.join(folder("set"), "settings.json");
   const s = createSettings({ file });
   assert.throws(() => s.change({ set: { concurrency: 0 } }), /1 到 16/);
   assert.throws(() => s.change({ set: { concurrency: null } }), /整数/);
@@ -40,7 +48,7 @@ test("settings: wrong values are refused with what to correct, and nothing is sa
 });
 
 test("settings: an unreadable file is kept aside, not overwritten", () => {
-  const dir = fs.mkdirSync(fresh("set"), { recursive: true });
+  const dir = folder("set");
   const file = path.join(dir, "settings.json");
   fs.writeFileSync(file, "{ broken");
   const s = createSettings({ file });
@@ -97,7 +105,7 @@ test("two open missions that changed the same file are pointed out to each other
 
 const kitRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 test("laoshi's requirements are read through its own command line", { skip: !fs.existsSync(path.join(kitRoot, "bin", "req.mjs")) && "laoshi 不在旁边" }, async () => {
-  const [dshHome, laoshiHome, dir, home] = ["dsh", "laoshi", "app", "home"].map((n) => fs.mkdirSync(fresh(n), { recursive: true }));
+  const [dshHome, laoshiHome, dir, home] = ["dsh", "laoshi", "app", "home"].map((n) => folder(n));
   makeRequirement({ kitRoot, laoshiHome, dshHome, repo: dir });
   const before = process.env.LAOSHI_HOME;
   process.env.LAOSHI_HOME = laoshiHome;
@@ -108,6 +116,7 @@ test("laoshi's requirements are read through its own command line", { skip: !fs.
     const laoshi = createLaoshi({ dshHome, home, enabled: () => on, openChat: async (cwd, text) => (opened.push([cwd, text]), "session-of-laoshi"), notify: async (to, text) => void told.push([to, text]) });
     const [r] = await laoshi.list();
     assert.deepEqual([r.title, r.attention, r.running], ["短信验证码登录", "approval", false]);
+    assert.ok(samePath(r.root, dir), `${r.root} 应当是 ${dir}`);
     assert.ok((await laoshi.detail(r.key)).files.includes("spec.md"));
     assert.match((await laoshi.document(r.key, "spec.md")).content, /短信验证码登录/);
     await assert.rejects(laoshi.run(r.key, "delete"), /没有操作/);
