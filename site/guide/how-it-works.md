@@ -23,7 +23,7 @@ laoshi 由三部分组成：对话中的 **skill**（`/laoshi` 等入口和方�
 | 步骤 | 执行者 | 产物 | 什么时候执行 |
 | --- | --- | --- | --- |
 | 方案设计 | builder | `design.md` | 总是；开启方案提案时先由几个 agent 各提一份 |
-| 方案审核 ⇄ 修订 | reviewer ⇄ builder | `design-review.md` | 标准档最多 2 轮；快速档的低风险小改动由代码评审一并检查；发现只有需求方能回答的问题时暂停并发回对话 |
+| 方案审核 ⇄ 修订 | reviewer ⇄ builder | `design-review.md` | 标准档最多 2 轮；快速档的低风险小改动可以设为由代码评审一并检查；发现只有需求方能回答的问题时暂停并发回对话 |
 | 方案确认 | 你 | `preview.md`、`prototype/` | 标准档的界面改动：写代码之前请你确认"做完后会看到什么" |
 | 代码实现 | builder | 代码、`implementation.md` | 适合时用 TDD；标准档方案分了几片就逐片实现，每片一个新的 agent |
 | 代码评审 ⇄ 修复 | reviewer ⇄ builder | `code-review.md` | 标准档最多 3 轮；第一轮由规格评审和规范评审并行，再汇总（开启评审小组时由小组成员并行） |

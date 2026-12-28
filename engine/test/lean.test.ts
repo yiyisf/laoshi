@@ -66,7 +66,8 @@ test("验收标准核对：以结果表最后一行为准，证据里的“失�
 
 test("流程预览写明哪些步骤会精简；关掉后不写", () => {
   const detail = (config: typeof DEFAULT_CONFIG, id: string) => describeFlow(config, { type: null, profile: "quick" }).find((n) => n.id === id)?.detail ?? "";
-  assert.match(detail(DEFAULT_CONFIG, "design_review"), /不单独审核/);
+  assert.doesNotMatch(detail(DEFAULT_CONFIG, "design_review"), /不单独审核/, "默认保留独立的方案审核");
+  assert.match(detail({ ...DEFAULT_CONFIG, streamline: { ...DEFAULT_STREAMLINE, designReview: true } }, "design_review"), /不单独审核/);
   assert.match(detail(DEFAULT_CONFIG, "handoff"), /由程序/);
   const off = { ...DEFAULT_CONFIG, streamline: { ...DEFAULT_STREAMLINE, handoff: false, designReview: false } };
   assert.doesNotMatch(detail(off, "design_review") + detail(off, "handoff"), /不单独审核|由程序/);
@@ -126,7 +127,7 @@ function setup(steps: Record<string, unknown>, config: Record<string, unknown> =
 }
 
 test("流水线：低风险小改动不单独审核方案，提测说明由程序整理；代码评审和报告写明，修复后没再评审的意见交给验证", () => {
-  const t = setup({ code_review: { result: { verdict: "changes_required", findings: [{ id: "CR-1", severity: "重要", title: "重复点击", evidence: "点两次提交两次" }] } } });
+  const t = setup({ code_review: { result: { verdict: "changes_required", findings: [{ id: "CR-1", severity: "重要", title: "重复点击", evidence: "点两次提交两次" }] } } }, { streamline: { designReview: true } });
   assert.deepEqual(t.starts, ["design", "implement", "code_review-r1", "review_fix-r1", "verify", "report"]);
   assert.match(t.prompt("code_review-r1"), /方案没有单独审核.*先判断方案本身/);
   assert.match(t.prompt("verify"), /没有再评审，请逐条实际验证.*CR-1（重要）重复点击/);
@@ -137,9 +138,11 @@ test("流水线：低风险小改动不单独审核方案，提测说明由程�
 });
 
 test("流水线：关掉精简，或方案碰到高风险路径时，照常审核和写提测说明", () => {
-  const off = setup({}, { streamline: { handoff: false, designReview: false } });
+  const usual = setup({});
+  assert.deepEqual(usual.starts, ["design", "design_review-r1", "implement", "code_review-r1", "verify", "report"], "默认仍单独审核方案");
+  const off = setup({}, { streamline: { handoff: false } });
   assert.deepEqual(off.starts, ["design", "design_review-r1", "implement", "code_review-r1", "handoff", "verify", "report"]);
-  const risky = setup({ design: { result: { has_runnable_service: false, files: ["db/migrations/1.sql"] }, writeFiles: { [`${FEATURE}/design.md`]: DESIGN } } });
+  const risky = setup({ design: { result: { has_runnable_service: false, files: ["db/migrations/1.sql"] }, writeFiles: { [`${FEATURE}/design.md`]: DESIGN } } }, { streamline: { designReview: true } });
   assert.deepEqual(risky.starts, ["design", "design_review-r1", "implement", "code_review-r1", "verify", "report"]);
 });
 

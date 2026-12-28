@@ -66,7 +66,7 @@
 | `qualityGate.fixAttempts` | 2 | 新失败发回 agent 修复的次数，用完照常继续并写进报告 |
 | `qualityGate.timeoutMinutes` | 20 | 单项检查的默认时限 |
 | `slices` | 标准档，最多 6 片 | 按切片实现：`profiles` 哪些档位，`max` 最多几片 |
-| `streamline` | 全部开启 | [精简步骤](/customize/profiles#精简步骤)：`handoff`、`serviceStart`、`designReview` 分别关闭，`maxFiles`、`riskPaths` 是低风险的条件 |
+| `streamline` | 前两项开，`designReview` 关 | [精简步骤](/customize/profiles#精简步骤)：`handoff`、`serviceStart`、`designReview` 分别开关，`maxFiles`、`riskPaths` 是低风险的条件 |
 | `requirementTypes` | 缺陷、重构、评估 | 哪些需求类型按自己的做法运行；去掉的按新需求处理 |
 | `relatedRepos` | `[]` | 只读参考的其他仓库，`[{ "name", "path", "role"? }]`，`path` 相对项目目录 |
 | `designApproval` | 界面改动，标准档 | 方案确认点：`mode`（`ui` / `always` / `off`）、`profiles`、`autoContinueHours`（超时按方案继续，0 一直等） |

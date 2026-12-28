@@ -12,7 +12,7 @@ export interface StreamlineSettings {
   handoff: boolean;
   /** No service start step when the platform's services are up and healthy. */
   serviceStart: boolean;
-  /** No separate design review for a low-risk change of the quick profile. */
+  /** No separate design review for a low-risk change of the quick profile. Off until a team turns it on. */
   designReview: boolean;
   /** Low risk: at most this many files besides tests … */
   maxFiles: number;
@@ -23,7 +23,7 @@ export interface StreamlineSettings {
 export const DEFAULT_STREAMLINE: StreamlineSettings = {
   handoff: true,
   serviceStart: true,
-  designReview: true,
+  designReview: false,
   maxFiles: 3,
   riskPaths: [
     "**/*migration*/**",
