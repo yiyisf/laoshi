@@ -214,6 +214,8 @@ export interface PipelineState {
   gate?: { baseline: GateBaseline | null; runs: GateRun[] } | null;
   /** External systems (1.9): the requirement's card in each, by integration name. */
   external?: Record<string, ExternalRecord> | null;
+  /** What the stages registered in company platforms (extensions with `record`), over all attempts. See ADR 0011. */
+  records?: import("./stage-records.js").StageRecord[] | null;
   /**
    * Branches pushed for a requirement that started from a card (1.10, `push` config): one entry
    * per repository (the main one, then joint ones), the latest attempt. `error` is null when it worked.

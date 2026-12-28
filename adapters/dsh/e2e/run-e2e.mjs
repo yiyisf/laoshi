@@ -126,6 +126,12 @@ fs.writeFileSync(
     selfHeal: false,
     answerQuestionsFirst: false,
     reviewAxes: { enabled: false, profiles: ["standard"] },
+    // ADR 0011: one stage registered by an agent, one by the engine through a (fake) MCP server.
+    mcpServers: { platform: { command: process.execPath, args: [path.join(root, "engine", "test", "fake-mcp-server.mjs")], env: { FAKE_MCP_DIR: out } } },
+    extensions: [
+      { id: "req", title: "登记需求", after: "align", kind: "ai", prompt: "登记需求", record: true },
+      { id: "test", title: "登记测试", after: "verify", kind: "mcp", server: "platform", tool: "create_record", arguments: { title: "{requirement.title}", parent: "{records.req.id}" }, record: { id: "data.no" }, onFailure: "later" },
+    ],
   }),
 );
 
@@ -208,8 +214,13 @@ try {
   const stateFile = path.join(workRepo, FEATURE, ".pipeline", "state.json");
   const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : null;
   check("流水线状态为 completed", state?.status === "completed", `status=${state?.status ?? "（没有状态文件）"}`);
-  const keys = Object.keys(state?.results ?? {});
+  // Steps an agent did; the engine's own (ADR 0012) and the extensions are not among them.
+  const keys = Object.entries(state?.results ?? {}).filter(([k, r]) => !k.startsWith("ext:") && r.by !== "engine" && !r.reason).map(([k]) => k);
   check("每个步骤都有结果", keys.length >= 4, keys.join("、"));
+  const records = (state?.records ?? []).map((r) => `${r.id}:${r.status}:${r.ref}`);
+  check("两个阶段都登记了，编号来自 agent 的凭证和 MCP 服务的回应", records.join() === "req:recorded:RQ-1,test:recorded:GX-1", records.join("、"));
+  const call = fs.existsSync(path.join(out, "calls.jsonl")) ? JSON.parse(fs.readFileSync(path.join(out, "calls.jsonl"), "utf8").split("\n")[0]) : null;
+  check("后一阶段的登记带上了前一阶段的编号", call?.arguments?.parent === "RQ-1", JSON.stringify(call?.arguments ?? null));
   check("完成报告已生成", fs.existsSync(path.join(workRepo, FEATURE, "report.md")));
   if (WORKTREE) {
     const done = path.join(workRepo, "setup-done.txt");

@@ -244,6 +244,7 @@ const CATALOG: Array<{ id: string; title: string; description: string; keys: Rec
           return `只报告（${rules.length > 0 ? rules.join("；") : "仅基础核对"}）`;
         },
       },
+      mcpServers: { label: "公司平台的 MCP 服务", description: "流程扩展（mcp 类型）可以调用的服务。", display: (v) => { const names = Object.keys(v as object); return names.length > 0 ? names.join("、") : "无"; } },
       attachToOriginChat: { label: "步骤挂在发起的对话下", description: "步骤 agent 作为子 agent 显示在发起的对话中。", display: onOff },
       archiveStepAgents: { label: "完成后归档步骤", description: "步骤完成后把它的 agent 归档。", display: onOff },
       waitChunkSeconds: { label: "等待分段", description: "等待 agent 时每段的长度。", display: (v) => `${v} 秒` },
@@ -258,6 +259,10 @@ const SECRET = /token|password|passwd|secret|webhook|api[_-]?key|authorization|c
 export function masked(value: unknown, key = ""): unknown {
   if (key === "people" && value && typeof value === "object") {
     return Object.fromEntries(Object.keys(value as object).map((name) => [name, "••••"]));
+  }
+  // The values of environment variables and headers; "${NAME}" only names one.
+  if ((key === "env" || key === "headers") && value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, typeof v === "string" && /^[\w-]*\s*\$\{\w+\}$/.test(v) ? v : "••••"]));
   }
   if (Array.isArray(value)) return value.map((v) => masked(v));
   if (value && typeof value === "object") {

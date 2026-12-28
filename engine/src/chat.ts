@@ -14,10 +14,13 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parseCriteria } from "./checklist.js";
-import { loadConfig, type PhaseMode, type ProfileName } from "./config.js";
+import { loadConfig, type PhaseMode, type PipelineConfig, type ProfileName } from "./config.js";
+import { recordInstructions, resolveSkillFile, selectExtensions } from "./extensions.js";
 import { gitInfo } from "./git.js";
 import { isSpecConfirmed, specProfile, specType } from "./preflight.js";
 import { PROJECT_DIR } from "./prompts.js";
+import { requirementKey } from "./records.js";
+import { chatReceiptPath, readChatReceipt } from "./stage-records.js";
 
 export type WorkspaceMode = "auto-worktree" | "in-worktree" | "no-git";
 
@@ -32,6 +35,23 @@ export interface ChatFacts {
   project: { setUp: boolean; advice: string | null };
   phasesMode: PhaseMode;
   feature: FeatureStage | null;
+  /** What the team's flow extensions (`during: "align"`) ask of the chat for this requirement; empty without --feature. */
+  duties: AlignDuty[];
+}
+
+export interface AlignDuty {
+  id: string;
+  title: string;
+  /** Files and words that say what to do. */
+  skill: string | null;
+  prompt: string | null;
+  /** It registers something in a company platform: the platform's number is the proof. */
+  record: boolean;
+  recordKey: string | null;
+  /** Where the chat writes what it did, relative to the repository. */
+  receipt: string;
+  status: "todo" | "done" | "failed";
+  detail: string | null;
 }
 
 export interface FeatureStage {
@@ -197,19 +217,45 @@ function featureStage(repo: string, featureDir: string, profileHint: ProfileName
   return { ...base, stage: "listen", next: "听需求并复述，然后判断类型和规模、开始访谈" };
 }
 
+function alignDuties(repo: string, stage: FeatureStage, config: PipelineConfig): AlignDuty[] {
+  if (stage.stage === "started") return [];
+  const type = stage.type as Parameters<typeof selectExtensions>[1]["type"];
+  return selectExtensions(config.extensions, { during: "align", profile: stage.profile ?? config.defaultProfile, type }).flatMap((e) => {
+    if (e.kind !== "ai") return [];
+    const r = readChatReceipt(repo, stage.dir, e);
+    return [
+      {
+        id: e.id,
+        title: e.title,
+        skill: e.skill ? resolveSkillFile(e.skill, repo) : null,
+        prompt: e.prompt ?? null,
+        record: Boolean(e.record),
+        recordKey: e.record ? `${requirementKey(repo, stage.dir)}-${e.id}` : null,
+        receipt: chatReceiptPath(stage.dir, e.id),
+        status: r === null ? ("todo" as const) : r.error ? ("failed" as const) : ("done" as const),
+        detail: r === null ? null : (r.error ?? r.receipt?.ref ?? r.done),
+      },
+    ];
+  });
+}
+
 export function chatNext(input: { repo: string; featureDir: string | null; configPath: string; profile: ProfileName | null }): ChatFacts {
   let phasesMode: PhaseMode = "continuous";
+  let config: PipelineConfig | null = null;
   try {
-    phasesMode = loadConfig(input.configPath, input.repo).config.phases.mode;
+    config = loadConfig(input.configPath, input.repo).config;
+    phasesMode = config.phases.mode;
   } catch {
     // No usable config yet: the default; the start command reports the problem itself.
   }
+  const feature = input.featureDir ? featureStage(input.repo, input.featureDir, input.profile) : null;
   const setUp = fs.existsSync(path.join(input.repo, PROJECT_DIR, "verify.md"));
   return {
     workspace: workspaceFacts(input.repo),
     project: { setUp, advice: setUp ? null : "项目还没有接入（没有 .requirement-pipeline/verify.md）：开始前提醒一句，建议请开发或测试同事运行一次 /laoshi-setup；不接入也可以继续。" },
     phasesMode,
-    feature: input.featureDir ? featureStage(input.repo, input.featureDir, input.profile) : null,
+    feature,
+    duties: feature && config ? alignDuties(input.repo, feature, config) : [],
   };
 }
 
@@ -223,6 +269,16 @@ export function chatNextText(facts: ChatFacts): string {
   if (f) {
     lines.push(`需求 ${f.dir}：阶段 ${f.stage}${f.profile ? `，档位 ${f.profile === "quick" ? "快速" : "标准"}` : ""}${f.type ? `，类型 ${f.type}` : ""}`, `下一步：${f.next}`);
     for (const p of f.problems) lines.push(`- ${p}`);
+  }
+  if (facts.duties.length > 0) lines.push("", "对齐期间要做的事（团队配置的流程扩展，在请需求方确认之前做完）：");
+  for (const d of facts.duties) {
+    if (d.status !== "todo") {
+      lines.push(d.status === "done" ? `- 「${d.title}」已完成${d.detail ? `：${d.detail}` : ""}` : `- 「${d.title}」没有做成：${d.detail}。能解决就再做一次；解决不了不影响开始，流水线会补做`);
+      continue;
+    }
+    lines.push(`- 「${d.title}」还没有做：${[d.skill ? `按 ${d.skill} 的说明做` : null, d.prompt].filter(Boolean).join("；")}`);
+    if (d.recordKey) lines.push(`  登记标识（平台支持的话一起提交，重复提交时不变）：${d.recordKey}`);
+    lines.push(d.record ? recordInstructions(d.receipt).replace(/^/gm, "  ") : `  做完后写 \`${d.receipt}\`：{ "done": "一句话说明做了什么" }；没有做成写 { "error": "原因" }`);
   }
   return lines.join("\n");
 }

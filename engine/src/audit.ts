@@ -29,6 +29,7 @@ export type AuditEventCode =
   | "forced_pass"
   | "requirement_changed_no_reapproval"
   | "extension_skipped_or_failed"
+  | "stage_record_missing"
   | "policy_mismatch"
   | "secret_scan_hit"
   | "danger_command"
@@ -43,6 +44,7 @@ export const AUDIT_CODE_LABELS: Record<AuditEventCode, string> = {
   forced_pass: "存在未决问题或非正常完成时放行/标记合并",
   requirement_changed_no_reapproval: "需求变更后未重新确认方案",
   extension_skipped_or_failed: "受控流程扩展跳过或失败后继续",
+  stage_record_missing: "阶段登记到流程结束仍没有成功",
   policy_mismatch: "配置或运行结果不符合组织策略",
   secret_scan_hit: "密钥扫描命中疑似敏感信息",
   danger_command: "检测到危险命令",

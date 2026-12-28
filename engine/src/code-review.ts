@@ -10,6 +10,7 @@ import { section } from "./checklist.js";
 import { ownersFor, readCodeowners } from "./codeowners.js";
 import { KIT_ROOT } from "./locations.js";
 import { appendEvent, requirementRef } from "./records.js";
+import { RECORDS_FILE } from "./stage-records.js";
 import { engineAlive, readState, statePath } from "./state.js";
 import { readWorktreeRecord } from "./worktree.js";
 import { scrubOriginEnv } from "./runtime-loader.js";
@@ -268,6 +269,15 @@ export function writeHumanReview(featureAbs: string, review: HumanReview): void 
   fs.writeFileSync(path.join(humanDir(featureAbs), "human.json"), JSON.stringify(review, null, 2));
 }
 
+/** Whether anything was committed after `reviewed`; the stage records that "laoshi sync" adds later do not count. */
+export function movedSince(repo: string, featureDir: string, reviewed: string | null, head: string | null): boolean {
+  if (!head || reviewed === head) return false;
+  if (!reviewed) return true;
+  const changed = git(repo, "diff", "--name-only", reviewed, head);
+  const records = `${featureDir.split(path.sep).join("/")}/${RECORDS_FILE}`;
+  return changed === null || changed.split(/\r?\n/).filter(Boolean).some((f) => f !== records);
+}
+
 export interface CodeReviewData {
   title: string;
   featureDir: string;
@@ -313,7 +323,7 @@ export function buildCodeReview(repo: string, featureDir: string): CodeReviewDat
     rounds,
     summary,
     reviewers: { suggested: o.all, byFile: o.byFile, source: owners?.file ?? null },
-    human: human ? { ...human, stale: human.status === "approved" && !!head && human.head !== head } : null,
+    human: human ? { ...human, stale: human.status === "approved" && movedSince(repo, featureDir, human.head, head) } : null,
     status: state?.status ?? null,
     running: !!state && state.status === "running" && engineAlive(state),
   };

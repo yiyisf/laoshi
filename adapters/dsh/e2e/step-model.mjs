@@ -47,6 +47,8 @@ const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 function stepCommand(prompt) {
   const block = prompt.slice(prompt.lastIndexOf("<pipeline-context>"));
   const field = (label) => new RegExp(`^${label}：(.+)$`, "m").exec(block)?.[1].trim();
+  const receipt = /写入 `([^`]+\.receipt\.json)`/.exec(prompt)?.[1];
+  if (receipt) return { key: "ext", command: `printf '%s\\n' ${q('{"record":{"id":"RQ-1"}}')} > ${q(receipt)}` };
   const resultAbs = field("结果文件绝对路径");
   const featureDir = field("功能目录");
   if (!resultAbs || !featureDir) return null;
@@ -59,6 +61,7 @@ function stepCommand(prompt) {
     command: [
       `mkdir -p ${q(featureDir)}`,
       `printf '\\n## %s（e2e 模拟模型）\\n' ${q(key)} >> ${q(artifact)}`,
+      ...(/verify$/.test(stepId) ? [`printf '| AC-1.1 | 通过 | e2e |\\n' >> ${q(artifact)}`] : []),
       `printf -- '- %s：完成\\n' ${q(key)} >> ${q(`${featureDir}/progress.md`)}`,
       `printf '%s\\n' ${q(JSON.stringify(result))} > ${q(resultAbs)}`,
     ].join(" && "),

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type ExtensionStep, mergeExtensions, validateExtensions } from "./extensions.js";
+import { type McpServerConfig, validateMcpServers } from "./mcp-client.js";
 import { type IntegrationConfig, validateIntegrations } from "./integrations.js";
 import { NOTIFIER_EVENT_TYPES, type NotifierConfig } from "./notifiers.js";
 import type { StepId } from "./steps.js";
@@ -377,6 +378,8 @@ export interface PipelineConfig {
    * fixed core stages, without altering the core pipeline skeleton.
    */
   extensions: ExtensionStep[];
+  /** Company platforms' MCP servers that "mcp" extensions call, by name (machine or team configuration only). */
+  mcpServers: Record<string, McpServerConfig>;
   /** Organization governance policy (0.4 G2, report-only in 0.4; install-level only). */
   policy: PolicySettings;
 }
@@ -475,6 +478,7 @@ export const DEFAULT_CONFIG: PipelineConfig = {
   designApproval: { mode: "ui", profiles: ["standard"], autoContinueHours: 0 },
   reviewAxes: { enabled: true, profiles: ["standard"] },
   extensions: [],
+  mcpServers: {},
   policy: {
     mode: "off",
     requireHumanReview: [],
@@ -628,6 +632,7 @@ function merge(base: PipelineConfig, raw: Record<string, unknown>): PipelineConf
   };
   merged.reviewAxes = { ...base.reviewAxes, ...(isRecord(raw.reviewAxes) ? (raw.reviewAxes as Partial<PipelineConfig["reviewAxes"]>) : {}) };
   merged.policy = { ...base.policy, ...(isRecord(raw.policy) ? (raw.policy as Partial<PolicySettings>) : {}) };
+  if (isRecord(raw.mcpServers)) merged.mcpServers = { ...base.mcpServers, ...(raw.mcpServers as PipelineConfig["mcpServers"]) };
   if (raw.extensions !== undefined) {
     if (Array.isArray(raw.extensions) && Array.isArray(base.extensions)) {
       const checked = validateExtensions(raw.extensions);
@@ -899,6 +904,8 @@ function validate(config: PipelineConfig): void {
   validatePolicy(config.policy);
   const extCheck = validateExtensions(config.extensions);
   if (extCheck.errors.length > 0) throw new ConfigError(extCheck.errors.join("；"));
+  const serverErrors = validateMcpServers(config.mcpServers);
+  if (serverErrors.length > 0) throw new ConfigError(serverErrors.join("；"));
   for (const key of ["waitChunkSeconds", "permissionPollSeconds", "serviceReadySeconds", "queuePollSeconds"] as const) {
     if (typeof config[key] !== "number" || config[key] <= 0) throw new ConfigError(`${key} 必须是正数`);
   }
@@ -946,7 +953,7 @@ export interface LoadedConfig {
 }
 
 /** Keys a project file may not set: they run code, reach outside the repository, or define org policy. */
-export const NOT_IN_PROJECT_KEYS = ["notifiers", "integrations", "push", "factory", "people", "policy", "update"] as const;
+export const NOT_IN_PROJECT_KEYS = ["notifiers", "integrations", "push", "factory", "people", "policy", "update", "mcpServers"] as const;
 
 /** Notifier module paths are relative to the file that names them; "~/" is the home directory. */
 function resolveNotifiers(raw: Record<string, unknown>, file: string): Record<string, unknown> {

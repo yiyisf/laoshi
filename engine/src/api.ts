@@ -18,6 +18,7 @@
 // Reading never changes anything. `run` performs the same command as `req <command>` in that
 // directory, so the engine stays the only one that changes a requirement's state.
 
+import { stageLabel } from "./stage-records.js";
 import { progressOf, typical } from "./estimate.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -31,7 +32,7 @@ import { defaultConfigPath, KIT_ROOT, kitHome, kitVersion } from "./locations.js
 import { configView } from "./config-view.js";
 import { pruneIndex, readIndex, registerRequirement, requirementKey } from "./records.js";
 import { listWorktreeRecords } from "./worktree.js";
-import { readHumanReview } from "./code-review.js";
+import { movedSince, readHumanReview } from "./code-review.js";
 import { engineAlive, readState, statePath, type PipelineState, type StepRecord } from "./state.js";
 import { notStartedNotice } from "./messages.js";
 import { scanOutcomes } from "./outcomes.js";
@@ -76,6 +77,7 @@ export const READABLE_FILES = [
   "service-start.md",
   "verification.md",
   "report.md",
+  "stage-records.md",
   "acceptance.md",
   "lessons.tsv",
 ] as const;
@@ -445,6 +447,8 @@ export function apiStatus(repoArg: string, feature: string) {
     steps: state ? state.history.map((h) => stepJson(h, state)) : [],
     // O-F5: configured flow extensions that ran, were skipped, or are waiting for a person.
     extensions: extensionsOf(state),
+    // ADR 0011: what the stages registered in company platforms, over all attempts.
+    records: (state?.records ?? []).map(({ receipt: _receipt, ...r }) => ({ ...r, stageName: stageLabel(r.stage) })),
     // 1.13: what to expect, from this machine's completed requirements of the same profile.
     estimate: estimateOf(state),
     // 1.14: the person's code review (plugin's code review page).
@@ -461,14 +465,16 @@ function extensionsOf(state: PipelineState | null) {
   const out = Object.entries(state.results)
     .filter(([k, r]) => k.startsWith("ext:") && typeof (r as { hook?: unknown }).hook === "string")
     .map(([k, raw]) => {
-      const r = raw as { title?: string; kind?: string; hook: string; position?: string; skipped?: boolean; reason?: string; ok?: boolean; status?: string; verdict?: string; rounds?: number; approved?: boolean; error?: string };
+      const r = raw as { title?: string; kind?: string; hook: string; position?: string; skipped?: boolean; reason?: string; ok?: boolean; status?: string; verdict?: string; rounds?: number; approved?: boolean; error?: string; pending?: boolean; ref?: string; url?: string };
       const outcome = r.skipped
         ? "skipped"
         : r.approved
           ? "approved"
-          : r.verdict === "pass" || r.ok === true || r.status === "idle"
-            ? "passed"
-            : "failed";
+          : r.pending
+            ? "pending"
+            : r.ok ?? (r.verdict === "pass" || r.status === "idle")
+              ? "passed"
+              : "failed";
       return {
         id: k.slice(4),
         title: r.title ?? k.slice(4),
@@ -477,10 +483,12 @@ function extensionsOf(state: PipelineState | null) {
         hook: r.hook,
         outcome,
         detail: r.skipped ? (r.reason ?? null) : r.verdict && r.rounds ? `检查 ${r.rounds} 次` : (r.error ?? null),
+        ref: r.ref ?? null,
+        url: r.url ?? null,
       };
     });
   const waiting = state.humanCheck?.status === "waiting" ? state.humanCheck : null;
-  if (waiting) out.push({ id: waiting.id, title: waiting.title, kind: "human", position: "", hook: "", outcome: "waiting", detail: [waiting.who, waiting.instructions].filter(Boolean).join("：") || null });
+  if (waiting) out.push({ id: waiting.id, title: waiting.title, kind: "human", position: "", hook: "", outcome: "waiting", detail: [waiting.who, waiting.instructions].filter(Boolean).join("：") || null, ref: null, url: null });
   return out;
 }
 
@@ -488,7 +496,7 @@ function humanReviewOf(repo: string, featureDir: string) {
   const r = readHumanReview(path.join(repo, featureDir));
   if (!r) return null;
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8", windowsHide: true }).stdout?.trim() || null;
-  return { status: r.status, reviewer: r.reviewer, at: r.at, reviewers: r.reviewers, items: r.items.length, stale: r.status === "approved" && !!head && r.head !== head, consumedAttempt: r.consumedAttempt };
+  return { status: r.status, reviewer: r.reviewer, at: r.at, reviewers: r.reviewers, items: r.items.length, stale: r.status === "approved" && movedSince(repo, featureDir, r.head, head), consumedAttempt: r.consumedAttempt };
 }
 
 function estimateOf(state: PipelineState | null) {

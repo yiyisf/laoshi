@@ -11,6 +11,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { ConfigError, loadConfig, type PipelineConfig, PROJECT_CONFIG_FILE, projectConfigPath, resolveRelatedRepo } from "./config.js";
 import { validateExtensions } from "./extensions.js";
+import { plainSecrets, serverProblem, withMcp } from "./mcp-client.js";
 import { evaluateConfigPolicy } from "./governance.js";
 import { gitInfo, teamConfigHistory } from "./git.js";
 import { discoverSiblingRepos, MAX_JOINT } from "./joint.js";
@@ -88,6 +89,33 @@ function installation(offline: boolean, adapterId: string): void {
   for (const line of update.restart) report("warn", line);
 }
 
+/** The MCP servers the extensions use: reachable, and with the tools they name. Nothing is called. */
+async function mcpServers(config: PipelineConfig, repo: string | null, offline: boolean): Promise<void> {
+  const secrets = plainSecrets(config.mcpServers);
+  if (secrets.length > 0) report("warn", `配置中直接写着密钥：${secrets.join("、")}`, '改成环境变量，例如 "Authorization": "Bearer ${PLATFORM_TOKEN}"');
+  const used = config.extensions.filter((e) => e.kind === "mcp");
+  await Promise.all(
+    [...new Set(used.map((e) => e.server))].map(async (name) => {
+      const steps = used.filter((e) => e.server === name);
+      const problem = serverProblem(config.mcpServers, name);
+      if (problem) return report("fail", `流程扩展「${steps.map((e) => e.title).join("、")}」用不了：${problem}`, "在本机或团队配置的 mcpServers 中设置");
+      if (offline) return;
+      try {
+        const tools = await withMcp(config.mcpServers[name], { cwd: repo ?? process.cwd(), timeoutMs: 20_000 }, (c) => c.tools());
+        for (const e of steps) {
+          const tool = tools.find((t) => t.name === e.tool);
+          const missing = (tool?.inputSchema?.required ?? []).filter((k) => !(k in (e.arguments ?? {})));
+          if (!tool) report("fail", `MCP 服务「${name}」没有工具 ${e.tool}（扩展 ${e.id}）`, `它有：${tools.map((t) => t.name).join("、") || "（没有工具）"}`);
+          else if (missing.length > 0) report("fail", `扩展 ${e.id} 调用 ${e.tool} 缺少必填参数：${missing.join("、")}`, "补在这个扩展的 arguments 里");
+          else report("ok", `MCP 服务「${name}」可用，有扩展 ${e.id} 要的工具 ${e.tool}`);
+        }
+      } catch (error) {
+        report("fail", `连不上 MCP 服务「${name}」：${(error as Error).message}`, "检查地址、网络和凭据；流程运行到用它的阶段时会受影响");
+      }
+    }),
+  );
+}
+
 function configuration(configPath: string, repo: string | null): PipelineConfig | null {
   section("配置");
   if (!fs.existsSync(configPath)) {
@@ -140,7 +168,7 @@ function configuration(configPath: string, repo: string | null): PipelineConfig 
     }
     const extensions = loaded.config.extensions;
     if (extensions.length > 0) {
-      const summary = extensions.map((e) => `${e.id}(${e.kind}@${e.before ? `before ${e.before}` : e.after}${e.kind !== "human" && e.review ? "，检查" : e.kind === "human" ? "，人工确认" : ""}${e.when ? "，有条件" : ""})`).join("、");
+      const summary = extensions.map((e) => `${e.id}(${e.kind}@${e.before ? `before ${e.before}` : e.during ? `during ${e.during}` : e.after}${"review" in e && e.review ? "，检查" : e.kind === "human" ? "，人工确认" : e.record ? "，登记" : ""}${e.when ? "，有条件" : ""})`).join("、");
       report("ok", `受控流程扩展：${extensions.length} 项（${summary}）；预览实际流程：laoshi flow show`);
       if (repo) {
         const check = validateExtensions(extensions, repo);
@@ -453,6 +481,7 @@ async function main(): Promise<number> {
   identity(repo);
   installation(values.offline ?? false, adapter.id);
   const config = configuration(configPath, repo);
+  if (config) await mcpServers(config, repo, values.offline ?? false);
   section(adapter.doctorTitle);
   if (values.offline) console.log("（已跳过：--offline）");
   else if (adapter.doctorPlatform) await adapter.doctorPlatform({ config, configPath, tools: { report, info } });

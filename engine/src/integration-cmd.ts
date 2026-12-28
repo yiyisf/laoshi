@@ -3,7 +3,8 @@
 //   req integration test [需求]   what each configured integration would run, without running it
 //   req integration fields        the card fields /laoshi confirms with the spec (card.json)
 //   req sync <需求>               bring the requirement's cards up to date now: send what failed,
-//                                 create a missing card, set the state for where the requirement is
+//                                 create a missing card, set the state for where the requirement is;
+//                                 register the stages that company platforms have not taken yet
 
 import path from "node:path";
 import { locate } from "./api.js";
@@ -23,6 +24,7 @@ import {
   syncIntegration,
 } from "./integrations.js";
 import { defaultConfigPath } from "./locations.js";
+import { callPlatform, describeRecords, resendRecords } from "./stage-records.js";
 import { acquireLock, engineAlive, readState, statePath, type PipelineState, writeState } from "./state.js";
 
 /** The event that describes where a requirement is now. */
@@ -121,8 +123,9 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     const config = loadConfig(configPath, repo).config;
-    if (config.integrations.length === 0) {
-      console.log("没有配置外部系统对接（integrations）。");
+    const pending = () => (state.records ?? []).filter((r) => r.status === "pending");
+    if (config.integrations.length === 0 && pending().length === 0) {
+      console.log("没有配置外部系统对接（integrations），也没有要补的阶段登记。");
       return 0;
     }
     const release = acquireLock(repo, featureDir);
@@ -136,13 +139,29 @@ async function main(argv: string[]): Promise<number> {
           log: (m) => console.log(m),
         });
       }
+      const say = (m: string) => console.log(m);
+      await resendRecords({
+        repo,
+        featureDir,
+        state,
+        extensions: config.extensions,
+        pick: (ext) => ext.kind !== "ai",
+        perform: async (ext, _key, context, contextFile) =>
+          ext.kind === "ai" ? { receipt: null, error: "要由 agent 登记" } : callPlatform(ext, { repo, featureDir, servers: config.mcpServers, context, contextFile }),
+        log: say,
+      });
       writeState(file, state);
     } finally {
       release();
     }
-    const lines = describeExternal(state.external);
+    const lines = [...describeExternal(state.external), ...describeRecords(state.records)];
+    for (const r of pending()) {
+      const ext = config.extensions.find((e) => e.id === r.id);
+      if (!ext) lines.push(`「${r.title}」的扩展（${r.id}）已经不在配置里，没有再试。`);
+      else if (ext.kind === "ai") lines.push(`「${r.title}」要由 agent 登记，这里不能补：请在平台上人工登记，或继续、重做这个需求时由流水线再试。`);
+    }
     console.log(lines.length > 0 ? `\n${lines.join("\n")}` : "");
-    return Object.values(state.external ?? {}).some((r) => r.pending.length > 0) ? 1 : 0;
+    return pending().length > 0 || Object.values(state.external ?? {}).some((r) => r.pending.length > 0) ? 1 : 0;
   }
   console.error("用法：req integration test [需求] | req integration fields | req sync <需求>");
   return 2;

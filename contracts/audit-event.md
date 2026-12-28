@@ -63,6 +63,7 @@
 | `forced_pass` | `high` | `outcome !== "completed"` 完成需求，或未完成即手工 `--merged` |
 | `requirement_changed_no_reapproval` | `warn` | 增量改需求重跑但关闭了方案确认点导致未重新确认 |
 | `extension_skipped_or_failed` | `warn` | 受控流程扩展失败但按 `onFailure: "warn"` 继续 |
+| `stage_record_missing` | `warn` | 流程结束时仍有阶段没有登记到公司平台（见 [stage-record.md](stage-record.md)） |
 | `policy_mismatch` | `warn` | 生效配置或运行行为与组织策略 `policy` 不一致 |
 
 ### 安全事件（`security`）

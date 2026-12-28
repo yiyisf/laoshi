@@ -1,6 +1,7 @@
 // The long-running pipeline process. Normally started by launch.ts, detached
 // from the chat agent's shell; can also be run in the foreground for debugging.
 
+import { serverProblem } from "./mcp-client.js";
 import { pendingHumanReview, writeHumanReview } from "./code-review.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -107,6 +108,13 @@ async function main(): Promise<number> {
       if (checked.entersVerify) {
         const problem = verifyPhaseProblem(repo, featureDir, phases.environment);
         if (problem) throw new Error(problem);
+      }
+      // Better now than after hours of work, at the stage that has to register.
+      const runProfile = args.profile ?? (reuse ? previousState?.profile : null) ?? checked.specProfile ?? config.defaultProfile;
+      for (const e of config.extensions) {
+        if (e.kind !== "mcp" || e.onFailure !== "fail" || (e.profiles && !e.profiles.includes(runProfile)) || (e.types && !e.types.includes(type ?? "feature"))) continue;
+        const problem = serverProblem(config.mcpServers, e.server);
+        if (problem) throw new Error(`流程扩展「${e.title}」（${e.id}）用不了：${problem}`);
       }
       if (originAgentId) await runtime.verifyOrigin(originAgentId, chatDir);
       config = await resolveProfiles(config, runtime);
