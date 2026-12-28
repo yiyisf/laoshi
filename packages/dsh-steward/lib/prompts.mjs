@@ -1,0 +1,148 @@
+// What the workers and reviewers are told, and how their last message is read.
+const bullets = (items) => items.map((i) => `- ${i}`).join("\n");
+
+const REPORT = `## 结束时怎么交代
+
+最后一条消息先用几句话说明你做了什么，然后以一个 json 代码块结尾：
+
+\`\`\`json
+{"status": "done", "summary": "一到三句话：结果是什么，有什么需要别人知道"}
+\`\`\`
+
+做不下去、必须由人决定时，不要猜，也不要硬做，改为：
+
+\`\`\`json
+{"status": "blocked", "question": "要人回答的具体问题，附上你的建议"}
+\`\`\``;
+
+function upstream(mission, task, readReport) {
+  const deps = task.dependsOn.map((id) => mission.tasks.find((t) => t.id === id)).filter((d) => d?.status === "done");
+  if (!deps.length) return "";
+  return `\n## 前置任务的结果\n\n${deps
+    .map((d) => {
+      const report = d.writes ? null : readReport(d.id);
+      const body = report && report.length <= 12_000 ? report : `${d.summary ?? ""}${report ? "\n（报告较长，这里只列摘要）" : ""}`;
+      return `### ${d.title}\n${body}${d.writes ? "\n（改动已经在你的工作目录里）" : ""}`;
+    })
+    .join("\n\n")}\n`;
+}
+
+const conventions = (mission) => (mission.conventions ? `\n## 项目约定\n\n${mission.conventions}\n` : "");
+
+const WHY = {
+  first: "",
+  resume: "\n## 注意：接着做\n\n上一次执行中途断了，工作目录里可能有做了一半的改动。先用 git status 和 git diff 看清现状，再接着做完，不要从头推倒。\n",
+  answer: "\n## 注意：你的问题有答复了\n\n上一次你停下来提了问题，答复在下面。工作目录里可能有当时做了一半的改动，先看清现状，再按答复做完。\n",
+  rework: "\n## 注意：返工\n\n工作目录里已有上一轮的改动，但没有通过。先弄清原因再改，针对问题修改，不要推倒重来，也不要靠放宽或删除检查来通过。\n",
+  conflict: "\n## 注意：解决合并冲突\n\n你的改动已经完成，但和别的任务的改动冲突了。工作目录里正处在一次未完成的合并中。逐个文件解决冲突，两边的意图都要保留，去掉所有冲突标记。不要执行 git merge --abort、git reset 或 git commit，提交由程序完成。\n",
+};
+
+export function workerPrompt({ mission, task, kind, feedback, readReport }) {
+  const plain = mission.kind === "plain";
+  return `你负责一项大任务中的一部分，需要独立完成。
+
+- 整体目标：${mission.goal}
+- 你的任务：${task.title}
+${WHY[kind] ?? ""}${feedback ? `\n${feedback}\n` : ""}
+## 任务说明
+
+${task.brief}
+${task.acceptance.length ? `\n## 验收标准\n\n${bullets(task.acceptance)}\n` : ""}${task.checks.length ? `\n## 完成后程序会运行这些检查，必须全部通过\n\n${bullets(task.checks.map((c) => `\`${c}\``))}\n` : ""}${upstream(mission, task, readReport)}${conventions(mission)}
+## 规则
+
+${bullets(
+  task.writes
+    ? [
+        "只做这项任务，不顺手改无关的内容；发现别的问题写进 summary。",
+        "只在当前工作目录里改动。",
+        ...(plain ? [] : ["这是一份独立的 git 工作区，不要自己提交、切换分支或推送，提交和合并由程序完成。"]),
+        "先看清现有代码的写法再动手，跟着项目的习惯来。",
+        "结束前自己运行相关检查。没有运行过的，不要说通过了。",
+      ]
+    : ["这是只读任务：不要改动任何文件。", "结论要有依据，写出文件路径和行号，或者来源链接；不确定的明确说不确定。", "最后一条消息就是完整报告，读的人看不到你的过程。"],
+)}
+
+${REPORT}`;
+}
+
+export function reviewerPrompt({ mission, task, base, stat, again }) {
+  const shown = stat.files.slice(0, 60).map((f) => `- ${f.file}（+${f.add} -${f.del}）`);
+  return `你是独立评审，判断一项改动能不能合并。改动不是你写的，也不要相信执行者的自述，只看代码和你亲自验证的结果。
+${again ? "\n上一次评审没有给出可以识别的结论。这次务必以规定的 json 代码块结尾。\n" : ""}
+- 整体目标：${mission.goal}
+- 任务：${task.title}
+
+## 任务说明
+
+${task.brief}
+
+## 验收标准
+
+${bullets(task.acceptance)}
+
+## 改动
+
+共 ${stat.files.length} 个文件，+${stat.add} -${stat.del}。用 \`git diff ${base.slice(0, 12)} HEAD\` 查看全部内容。
+
+${shown.join("\n")}${stat.files.length > shown.length ? `\n- …另有 ${stat.files.length - shown.length} 个文件` : ""}
+
+${task.checks.length ? `程序已经运行并通过：${task.checks.map((c) => `\`${c}\``).join("、")}\n` : "这项任务没有配置自动检查，请你自己运行相关测试。\n"}
+${mission.conventions ? `## 项目约定\n\n${mission.conventions}\n\n` : ""}## 怎么评
+
+1. 逐条核对验收标准，每一条都要在代码里或运行结果里找到依据。
+2. 找真正的问题：结果错误、边界情况、破坏已有行为、安全问题。
+3. 特别留意为了通过检查而放宽、跳过、删除测试的做法，这种一律不通过。
+4. 风格和个人偏好不算问题。没有实际影响的建议标为 minor，不影响通过。
+
+不要修改文件，你的任何改动都会被丢弃。最后以一个 json 代码块结尾：
+
+\`\`\`json
+{"verdict": "pass 或 fail", "summary": "一句话结论", "findings": [{"severity": "blocker 或 minor", "where": "文件:行号", "what": "问题是什么，什么情况下会出错"}]}
+\`\`\`
+
+有 blocker 就是 fail，没有就是 pass。`;
+}
+
+/** The last JSON object in a message: a fenced block, or a bare object at the end. */
+export function lastJson(text) {
+  const source = String(text ?? "");
+  const candidates = [...source.matchAll(/```(?:json)?\s*\n?([\s\S]*?)```/gi)].map((m) => m[1]);
+  const open = source.lastIndexOf("\n{");
+  candidates.push(source.slice(open >= 0 ? open : source.indexOf("{")));
+  for (const c of candidates.reverse()) {
+    try {
+      const v = JSON.parse(c.trim());
+      if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    } catch {}
+  }
+  return null;
+}
+
+/** The message without its closing report block. */
+export const withoutReport = (text) => String(text ?? "").replace(/```(?:json)?\s*\n?\{[^`]*"status"[^`]*\}\s*```\s*$/i, "").trim();
+
+export function readWorkerReport(text) {
+  const j = lastJson(text);
+  const body = withoutReport(text);
+  if (j?.status === "blocked") return { status: "blocked", question: String(j.question || j.summary || body || "执行者没有说明原因").slice(0, 4000) };
+  // No recognizable report is not a failure by itself: checks and review decide, not the worker's word.
+  return { status: "done", summary: String(j?.summary || body).slice(0, 1200), body: body || String(j?.summary ?? "") };
+}
+
+/** null when the reviewer gave no usable verdict: that never counts as a pass. */
+export function readVerdict(text) {
+  const j = lastJson(text);
+  const said = String(j?.verdict ?? "").trim().toLowerCase();
+  if (said !== "pass" && said !== "fail") return null;
+  const findings = (Array.isArray(j.findings) ? j.findings : [])
+    .filter((f) => f && typeof f === "object")
+    .map((f) => ({ severity: f.severity === "minor" ? "minor" : "blocker", where: String(f.where ?? "").slice(0, 300), what: String(f.what ?? "").slice(0, 1500) }));
+  // A "pass" that lists a blocker contradicts itself; the finding wins.
+  const pass = said === "pass" && !findings.some((f) => f.severity === "blocker");
+  return { pass, summary: String(j.summary ?? "").slice(0, 600), findings };
+}
+
+export const checkFeedback = (r) =>
+  `## 上一轮没有通过的检查\n\n命令 \`${r.command}\` ${r.timedOut ? "超时" : `失败，退出码 ${r.code}`}。输出的末尾：\n\n\`\`\`text\n${r.tail}\n\`\`\``;
+export const reviewFeedback = (v) =>
+  `## 评审没有通过\n\n${v.summary}\n\n${bullets(v.findings.map((f) => `${f.severity === "blocker" ? "【必须改】" : "【建议】"}${f.where ? `${f.where}：` : ""}${f.what}`))}`;

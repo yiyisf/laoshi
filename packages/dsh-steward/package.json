@@ -1,0 +1,33 @@
+{
+  "name": "dsh-steward",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DSH 总管：人只和一个助手沟通，由它拆分任务、安排 agent 并行执行、验收和汇报。",
+  "type": "module",
+  "license": "MIT",
+  "main": "index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./tools": "./tools.mjs",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.mjs", "tools.mjs", "client.js", "lib/", "cordis.patch.yml", "locale/", "icon.svg", "README.md"],
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "engines": { "node": ">=22", "dsh": ">=0.2.2-rc.5 <0.4.0" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  }
+}

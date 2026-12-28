@@ -535,3 +535,106 @@ test("laoshi upgrade（bootstrap）检查进行中的需求：有运行中流水
   );
   assert.equal(otherHost.status, 0, `${otherHost.stdout}${otherHost.stderr}`);
 });
+
+/** A dsh for the steward's installation: its version, a manifest on --dump-config, and `plugin add` that fails or works. */
+function stewardMachine(version: string, adds = false) {
+  const { base, home } = machine();
+  const dshHome = path.join(base, "dsh");
+  const profile = path.join(dshHome, "profiles", "web");
+  const cliLog = path.join(base, "dsh.log");
+  const fakeDsh = path.join(base, "fake-dsh.mjs");
+  fs.writeFileSync(
+    fakeDsh,
+    `import fs from "node:fs";
+import path from "node:path";
+const args = process.argv.slice(2);
+const profile = ${JSON.stringify(profile)};
+const manifest = path.join(profile, "package.json");
+fs.appendFileSync(${JSON.stringify(cliLog)}, args.join(" ") + "\\n");
+const ensure = () => {
+  fs.mkdirSync(profile, { recursive: true });
+  if (!fs.existsSync(manifest)) fs.writeFileSync(manifest, JSON.stringify({ name: "p", dsh: { profile: { bundles: ["@deepseek-ai/dsh-base"] } } }));
+};
+if (args[0] === "--version") console.log("${version}");
+else if (args.includes("--dump-config")) ensure();
+else if (${adds} && args[3] === "add" && args[4].endsWith("dsh-steward")) {
+  ensure();
+  const from = args[4].slice("file:".length);
+  fs.cpSync(from, path.join(profile, "node_modules", "dsh-steward"), { recursive: true });
+  const m = JSON.parse(fs.readFileSync(manifest, "utf8"));
+  m.dependencies = { ...m.dependencies, "dsh-steward": args[4] };
+  m.dsh.profile.bundles.push("dsh-steward");
+  fs.writeFileSync(manifest, JSON.stringify(m));
+} else process.exit(1);
+`,
+  );
+  const run = (...more: string[]) => install(home, [...(more.includes("--refresh") ? [] : ["--platform", "dsh"]), "--dsh-home", dshHome, "--dsh-bin", fakeDsh, ...more]);
+  const manifest = () => JSON.parse(fs.readFileSync(path.join(profile, "package.json"), "utf8")) as { dependencies?: Record<string, string>; dsh: { profile: { bundles: string[] } } };
+  return { base, home, dshHome, profile, cliLog, run, manifest, steward: path.join(profile, "node_modules", "dsh-steward") };
+}
+
+for (const adds of [false, true]) {
+  test(`总管：写 --steward 才装（dsh plugin add ${adds ? "可用" : "不可用"}），之后随 laoshi 更新，可以移除；任务记录保留`, () => {
+    const m = stewardMachine("0.3.0-rc.5", adds);
+    const plain = m.run();
+    assert.equal(plain.code, 0, plain.out);
+    assert.equal(fs.existsSync(m.steward), false, "不写就不装");
+    assert.match(plain.out, /--steward/);
+
+    const added = m.run("--steward");
+    assert.equal(added.code, 0, added.out);
+    assert.doesNotMatch(added.out, /^[⚠✗].*总管/m);
+    for (const f of ["index.mjs", "client.js", "cordis.patch.yml", "lib/engine.mjs", "locale/zh.json"]) assert.ok(fs.existsSync(path.join(m.steward, f)), f);
+    for (const f of ["test", "e2e", "docs"]) assert.equal(fs.existsSync(path.join(m.home, ".laoshi", "dsh-steward", f)), false, `不带 ${f}`);
+    assert.deepEqual(m.manifest().dsh.profile.bundles, ["@deepseek-ai/dsh-base", "dsh-steward"]);
+    assert.match(m.manifest().dependencies!["dsh-steward"], /^file:.*\/\.laoshi\/dsh-steward$/);
+
+    // Updated with laoshi, by an ordinary install and by an automatic update; nothing is added twice.
+    for (const more of [[], ["--refresh"]]) {
+      fs.writeFileSync(path.join(m.steward, "lib", "engine.mjs"), "// old");
+      const again = m.run(...more);
+      assert.equal(again.code, 0, again.out);
+      assert.equal(fs.readFileSync(path.join(m.steward, "lib", "engine.mjs"), "utf8"), fs.readFileSync(path.join(ROOT, "packages", "dsh-steward", "lib", "engine.mjs"), "utf8"));
+    }
+    assert.equal(m.manifest().dsh.profile.bundles.length, 2);
+
+    const records = path.join(m.dshHome, "steward", "missions");
+    fs.mkdirSync(records, { recursive: true });
+    const gone = m.run("--no-steward");
+    assert.equal(gone.code, 0, gone.out);
+    assert.equal(fs.existsSync(m.steward), false);
+    assert.deepEqual(m.manifest().dsh.profile.bundles, ["@deepseek-ai/dsh-base"]);
+    assert.equal(m.manifest().dependencies?.["dsh-steward"], undefined);
+    assert.ok(fs.existsSync(records));
+
+    m.run("--steward");
+    const uninstalled = install(m.home, ["--uninstall", "--dsh-home", m.dshHome, "--dsh-bin", path.join(m.base, "fake-dsh.mjs")]);
+    assert.equal(uninstalled.code, 0, uninstalled.out);
+    assert.equal(fs.existsSync(m.steward), false);
+    assert.deepEqual(m.manifest().dsh.profile.bundles, ["@deepseek-ai/dsh-base"]);
+  });
+}
+
+test("总管：dsh 版本不符合时不装（装上会让 dsh 不能启动），laoshi 照常装好", () => {
+  for (const version of ["0.2.2-alpha.2", "0.4.0"]) {
+    const m = stewardMachine(version);
+    const r = m.run("--steward");
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, new RegExp(`没有装总管.*${version.replaceAll(".", "\\.")}`));
+    assert.equal(fs.existsSync(m.steward), false);
+    assert.ok(fs.existsSync(path.join(m.profile, "node_modules", "laoshi-dsh-plugin", "index.mjs")));
+  }
+});
+
+test("总管：别处单独安装的不改动、不移除", () => {
+  const m = stewardMachine("0.3.0-rc.5");
+  fs.mkdirSync(m.steward, { recursive: true });
+  fs.writeFileSync(path.join(m.steward, "index.mjs"), "// theirs");
+  fs.writeFileSync(path.join(m.profile, "package.json"), JSON.stringify({ dependencies: { "dsh-steward": "^1.0.0" }, dsh: { profile: { bundles: ["dsh-steward"] } } }));
+  for (const more of [["--steward"], ["--refresh"], ["--no-steward"], ["--uninstall"]]) {
+    const r = m.run(...more);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(fs.readFileSync(path.join(m.steward, "index.mjs"), "utf8"), "// theirs", more[0]);
+    assert.equal(m.manifest().dependencies!["dsh-steward"], "^1.0.0");
+  }
+});

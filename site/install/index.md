@@ -4,7 +4,7 @@
 
 <DocCards :items="[
   { title: 'Paseo', text: 'Paseo 0.11–0.22。步骤 agent、工作区、服务、定时消息都由 Paseo 提供', link: '/install/paseo' },
-  { title: 'DeepSeek Harness', text: 'dsh 0.2.x。由 laoshi 的 dsh 插件提供步骤 agent，内嵌需求看板', link: '/install/dsh' },
+  { title: 'DeepSeek Harness', text: 'dsh 0.2.x–0.3.x。由 laoshi 的 dsh 插件提供步骤 agent，内嵌需求看板', link: '/install/dsh' },
   { title: '摸高', text: '以专家的形式使用，第一次使用时自动安装到工作区', link: '/install/mogao' },
 ]" />
 

@@ -1,0 +1,139 @@
+// The steward's tools, mounted only in the steward preset (cordis.patch.yml).
+export const name = "dsh-steward-tools";
+export const inject = ["tools", "steward", "systemPrompt"];
+
+const taskSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "title", "brief"],
+  properties: {
+    id: { type: "string", description: "小写英文短名，如 login-api" },
+    title: { type: "string", description: "给用户看的中文短标题" },
+    brief: { type: "string", description: "完整的任务说明。执行者看不到对话：写清背景、涉及的文件、具体要求、用户定过的事、不要做什么" },
+    role: { type: "string", description: "交给谁，默认 builder" },
+    depends_on: { type: "array", items: { type: "string" }, description: "要先完成的任务 id。只写真正需要对方结果的，其余会并行" },
+    acceptance: { type: "array", items: { type: "string" }, description: "验收标准，逐条可以核对。会改文件的任务必填" },
+    checks: { type: "array", items: { type: "string" }, description: "完成后由程序运行的命令，退出码 0 才算过。只写项目里确实存在的命令" },
+    review: { type: "boolean", description: "是否需要独立评审，默认需要。只有错字这类小改动才设为 false" },
+  },
+};
+
+const output = {
+  schema: { type: "object", additionalProperties: false, required: ["mission", "text"], properties: { mission: { type: "string" }, text: { type: "string" } } },
+  render: (_args, value) => [{ type: "text", text: value.text }],
+  presentationMeta: (_args, value) => ({ mission: value.mission }),
+};
+
+const LAOSHI = `
+
+## 和 laoshi 怎么分工
+
+这里装了 laoshi，它负责把一个需求从对齐、方案、开发、验证带到验收，留下需求说明和验收记录。
+
+- 交给 laoshi：面向业务的新功能或规则变化，需要逐项对齐、要有人验收的。提需求的是测试、产品、项目经理时，一般都走它。
+- 你自己安排：工程上的事，如修复原因清楚的缺陷、重构、调研、补测试、升级依赖、批量修改。
+- 拿不准就问用户一句，说明两种做法的区别。一件事只走一边，不要两边同时做；不要改动 laoshi 正在开发的需求所在的目录和分支。
+- laoshi 等用户回答时，把问题讲清楚，用户答了再用 reply 转达。方案由用户确认，你不能代替。`;
+
+export function apply(ctx) {
+  const { steward } = ctx;
+  const tool = (def) =>
+    ctx.tools.register({
+      output,
+      host: "independent",
+      ...def,
+      execute: async (args, exec) => {
+        if (!exec.agent) throw new Error("只能在对话中使用");
+        return def.execute(args && typeof args === "object" ? args : {}, exec);
+      },
+    });
+
+  tool({
+    name: "mission_start",
+    description: "建立一份任务单并立即在后台执行。每个任务交给一个独立的执行者；程序负责并行、隔离、检查、评审、返工和汇总。",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "goal", "tasks"],
+      properties: {
+        title: { type: "string", description: "任务单的短标题" },
+        goal: { type: "string", description: "整体要达到的结果，执行者和评审都会看到" },
+        ...(Object.keys(steward.projects).length ? { project: { type: "string", enum: Object.keys(steward.projects), description: "在哪个项目里做，默认是对话所在的目录" } } : {}),
+        tasks: { type: "array", items: taskSchema },
+        priority: { type: "string", enum: ["high", "normal", "low"], description: "几份任务单同时进行时谁先用执行者，默认 normal" },
+        after: { type: "string", description: "要等哪份任务单合并后再开始，写它的编号。这份工作建立在那份的结果上、或两份会改同一批文件时用" },
+        checks: { type: "array", items: { type: "string" }, description: "全部任务合在一起后再运行的检查，如完整测试" },
+      },
+    },
+    execute: (args, exec) => steward.start(exec, args),
+  });
+  tool({
+    name: "mission_status",
+    description: "查看任务单的进展；写上 task 可以看单个任务的过程、检查输出、评审意见和报告全文；再写上 step 可以看那一步里 agent 具体做了什么，用来分析为什么失败、返工或太慢。进展会主动通知你，只在用户询问或需要细节时使用。",
+    parameters: { type: "object", additionalProperties: false, properties: { mission: { type: "string", description: "任务单编号，只有一份时可省略" }, task: { type: "string" }, step: { type: "integer", minimum: 1, description: "任务的第几个步骤" } } },
+    execute: async (args, exec) => steward.status(exec, args),
+  });
+  tool({
+    name: "mission_update",
+    description: "调整进行中的任务单。",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["action"],
+      properties: {
+        mission: { type: "string", description: "任务单编号，只有一份时可省略" },
+        action: {
+          type: "string",
+          enum: ["add_tasks", "retry", "message", "cancel_task", "pause", "resume", "cancel_mission", "set_priority", "archive"],
+          description: "set_priority 调整先后；archive 归档已结束的任务单；add_tasks 追加任务（可依赖已有任务）；retry 让卡住的任务带着 message 里的答复重做；message 给正在工作的执行者补充说明；cancel_task 取消任务和依赖它的任务；pause 不再开始新的工作；cancel_mission 停掉整份任务单",
+        },
+        task: { type: "string" },
+        message: { type: "string" },
+        priority: { type: "string", enum: ["high", "normal", "low"] },
+        tasks: { type: "array", items: taskSchema },
+      },
+    },
+    execute: (args, exec) => steward.update(exec, args),
+  });
+  tool({
+    name: "mission_deliver",
+    description: "把已完成的改动合并到用户开始时所在的分支。程序会弹窗请用户批准，不会推送。",
+    parameters: { type: "object", additionalProperties: false, properties: { mission: { type: "string", description: "任务单编号，只有一份时可省略" } } },
+    execute: (args, exec) => steward.deliver(exec, args),
+  });
+
+  tool({
+    name: "mission_search",
+    description: "在所有对话的任务单（包括已归档的）里查找以前做过的事：怎么拆的、结果如何、改了哪些文件。只能看，不能改别的对话的任务单。",
+    parameters: { type: "object", additionalProperties: false, properties: { query: { type: "string", description: "关键词，空格分开表示都要出现；不写则列出最近的" } } },
+    execute: async (args, exec) => steward.search(exec, args),
+  });
+  const withLaoshi = steward.laoshi.available();
+  if (withLaoshi)
+    tool({
+      name: "laoshi",
+      description:
+        "和 laoshi（需求开发体系）配合。list 看它的需求进展；detail 看一个需求的步骤和文档；start 把一个新需求交给它，它会新开对话和用户对齐；reply 把用户的回答转给它；approve 在用户明确同意方案后确认（会再弹窗请用户确认）；resume 继续中断的；stop 停止。",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["action"],
+        properties: {
+          action: { type: "string", enum: ["list", "detail", "start", "reply", "approve", "resume", "stop"] },
+          key: { type: "string", description: "需求的 key，从 list 得到" },
+          text: { type: "string", description: "start：用户的需求，尽量用原话，附上已经谈清楚的内容；reply：用户的回答，不要替用户编" },
+          title: { type: "string" },
+          ...(Object.keys(steward.projects).length ? { project: { type: "string", enum: Object.keys(steward.projects), description: "start 时在哪个项目里做，默认当前目录" } } : {}),
+        },
+      },
+      execute: (args, exec) => steward.requirement(exec, args),
+    });
+
+  const roles = Object.entries(steward.roles).filter(([, r]) => !r.internal);
+  const projects = Object.entries(steward.projects);
+  ctx.systemPrompt.section({
+    name: "steward:roster",
+    order: ctx.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX") + 0.5,
+    text: `可以安排的角色：\n${roles.map(([id, r]) => `- ${id}（${r.name}）：${r.notes}`).join("\n")}${projects.length ? `\n\n登记的项目：\n${projects.map(([id, p]) => `- ${id}：${p.path}`).join("\n")}` : ""}${withLaoshi ? LAOSHI : ""}`,
+  });
+}

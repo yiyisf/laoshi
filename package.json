@@ -25,7 +25,7 @@
   },
   "reqKit": {
     "paseo": ">=0.11.0 <0.23.0",
-    "dsh": ">=0.2.0 <0.3.0",
+    "dsh": ">=0.2.0 <0.4.0",
     "mogao": ">=0.36.0 <1.0.0"
   },
   "laoshiUpdate": {
@@ -39,7 +39,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --import ./engine/test/isolate.ts --test --test-concurrency=1 --test-timeout=300000 engine/test/*.test.ts adapters/*/test/*.test.ts test/*.test.ts",
+    "test": "node --import tsx --import ./engine/test/isolate.ts --test --test-concurrency=1 --test-timeout=300000 engine/test/*.test.ts adapters/*/test/*.test.ts test/*.test.ts packages/*/test/*.test.mjs",
     "smoke": "tsx adapters/paseo/smoke-test.ts",
     "doctor": "node bin/req-doctor.mjs",
     "eval": "tsx engine/src/eval.ts",
@@ -65,6 +65,14 @@
     "adapters/*/skill/**",
     "adapters/dsh/plugin/",
     "adapters/paseo/plugin/",
+    "packages/dsh-steward/package.json",
+    "packages/dsh-steward/*.mjs",
+    "packages/dsh-steward/client.js",
+    "packages/dsh-steward/cordis.patch.yml",
+    "packages/dsh-steward/icon.svg",
+    "packages/dsh-steward/lib/",
+    "packages/dsh-steward/locale/",
+    "packages/dsh-steward/README.md",
     "ui/",
     "adapters/dsh/intranet/",
     "skills/",

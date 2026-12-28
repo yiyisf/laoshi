@@ -10,6 +10,7 @@
 | 运行时 | `dsh-runtime.ts` | 引擎一侧的 `AgentRuntime` 实现，只通过插件做事，不调用 dsh 的 `/api` |
 | 本地通道 | `plugin/channel.mjs` | 两边共用的约定：插件在 `$DSH_HOME/laoshi/` 下监听本地 socket（Windows 上是命名管道），并写一个随机令牌，只有同一用户能读到，调用时必须带上 |
 | 测试 | `test/` | 插件配上模拟的 dsh 服务，运行时通过真实的 socket 调用插件；属于 `npm test` |
+| 总管的安装 | `steward.mjs` | `--steward` 时另外装上 [dsh-steward](../../packages/dsh-steward/README.md)（见 [ADR 0010](../../docs/adr/0010-steward-ships-with-laoshi.md)） |
 | 端到端检查 | `e2e/` | 在真实的 dsh 上跑一条完整的流水线，只有模型是模拟的；需要装好 dsh，不属于 `npm test` |
 
 ## 安装与使用
@@ -62,7 +63,11 @@ LAOSHI_E2E_DSH=<装有 @deepseek-ai/dsh 的目录> node adapters/dsh/e2e/run-e2e
 
 模拟模型对每个步骤，通过 dsh 的 bash 工具写出产出文件和合格的结果文件，所以这个检查验证的是"引擎 → 插件 → dsh 子 agent → 文件 → 引擎"整条链路是否接通，不代表模型的能力。
 
-最近一次结果（2026-11-01，Linux，dsh 0.2.2-alpha.2）：不加参数时 8 项检查全部通过（M4b 时 Node 24.22 和 22.20 各跑一次，M2b 时 Node 24.22）；加 `--worktree` 时 14 项全部通过（M2b，Node 24.22）。7 个步骤（方案设计 → 方案审核 → 代码实现 → 代码评审 → 提测说明 → 功能验证 → 完成报告）都以带标签的子 agent 挂在对话下，流水线状态为 `completed`，进展和结束通知都发回了对话。
+`e2e/host.mjs` 检查流水线没用到的部分，不到一分钟：用 `laoshi install --platform dsh --steward` 装好两个插件，启动 dsh，再检查定时消息、打断、越权请求、看板的登录校验；加 `--playwright <装有 playwright-core 的目录>` 时还在浏览器里点一遍需求看板、对话顶部按钮和总管页。
+
+最近一次结果（2026-12-28，Linux，Node 24.22，dsh `0.3.0-rc.5` 和 `0.2.2-rc.5`）：流水线 11 项、加 `--worktree` 17 项、`host.mjs` 15 项，全部通过。插件代码没有为 0.3 改动。两个版本的 dsh 都把子 agent 的审批策略固定为"不询问"，步骤的越权请求会被直接拒绝，`approvals` 对它不起作用。
+
+更早的结果（2026-11-01，Linux，dsh 0.2.2-alpha.2）：不加参数时 8 项检查全部通过（M4b 时 Node 24.22 和 22.20 各跑一次，M2b 时 Node 24.22）；加 `--worktree` 时 14 项全部通过（M2b，Node 24.22）。7 个步骤（方案设计 → 方案审核 → 代码实现 → 代码评审 → 提测说明 → 功能验证 → 完成报告）都以带标签的子 agent 挂在对话下，流水线状态为 `completed`，进展和结束通知都发回了对话。
 
 实机适配补充（2026-11-24，macOS，Node 24.10.0，`@deepseek-ai/dsh@0.2.2-rc.5`）：插件已针对 `0.2.2-rc.5` 调整的 `subagents.startActivation`（扁平顶层参数）、`subagents.interrupt`、`schedule.create`/`edit`（含 `cron.time_zone`）与 `sessions.events` 做了双版本兼容；重跑 `run-e2e.mjs --worktree` 跑通 16/17 项核心链路（全部 7 个步骤、worktree、`setup`、内置服务启动/健康检查/停服务、按角色选用 `e2e/step-1` 与对话结束通知；仅环境日志检查因测试机 `~/.agents/skills/` 中遗留旧版 `req-setup` 描述含 Paseo 字样而提示），另在隔离宿主实机验证了 `board: true` 托管看板网页渲染、主题交互、`schedule`（含 `expiresAt`）、`scheduleAgent`、`cancelSchedule` 与 `laoshi doctor` 全部正常。
 

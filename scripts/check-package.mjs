@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -165,13 +165,23 @@ try {
   const dshHome = path.join(work, "dsh");
   fs.mkdirSync(path.join(dshHome, "profiles", "web"), { recursive: true });
   const fakeDsh = path.join(work, "fake-dsh.mjs");
-  fs.writeFileSync(fakeDsh, "process.exit(1);\n");
+  fs.writeFileSync(
+    fakeDsh,
+    `import fs from "node:fs";
+if (process.argv[2] === "--version") console.log("0.3.0");
+else if (process.argv.includes("--dump-config")) fs.writeFileSync(${JSON.stringify(path.join(dshHome, "profiles", "web", "package.json"))}, '{"dsh":{"profile":{"bundles":[]}}}');
+else process.exit(1);
+`,
+  );
   const dshEnv = { ...env, LAOSHI_HOME: path.join(work, "laoshi-dsh") };
-  const dsh = node([req, "install", "--platform", "dsh", "--dsh-home", dshHome, "--dsh-bin", fakeDsh], { env: dshEnv });
+  const dsh = node([req, "install", "--platform", "dsh", "--dsh-home", dshHome, "--dsh-bin", fakeDsh, "--steward"], { env: dshEnv });
   const plugin = path.join(dshHome, "profiles", "web", "node_modules", "laoshi-dsh-plugin", "index.mjs");
   dsh.code === 0 && fs.existsSync(path.join(dshHome, "skills", "laoshi", "SKILL.md")) && fs.existsSync(plugin)
     ? ok("laoshi install --platform dsh：skill 和 dsh 插件已就位")
     : fail("laoshi install --platform dsh", dsh.out);
+  const steward = path.join(dshHome, "profiles", "web", "node_modules", "dsh-steward");
+  const loads = node(["--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(path.join(steward, "index.mjs")).href)})`], { env });
+  loads.code === 0 && fs.existsSync(path.join(steward, "client.js")) ? ok("--steward：总管已就位，能加载") : fail("laoshi install --platform dsh --steward", `${dsh.out}${loads.out}`);
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 } finally {

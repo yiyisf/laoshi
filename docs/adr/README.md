@@ -13,3 +13,4 @@
 | [0007 一次安装，多库共用；库内只放专属配置](0007-one-install-many-repos.md) | 已采纳（决定 1–7 已完整实现：含 `requiredVersion` 与升级前检查） |
 | [0008 能力按来源分层，平台插件作为适配器的一部分](0008-capability-sources-and-platform-plugin.md) | 已采纳（能力分层、`builtin` 能力与 dsh 插件已落地，契约已同步） |
 | [0009 自动更新：版本并存，验证后切换，失败换回](0009-auto-update-side-by-side.md) | 已采纳（dsh 在 Windows 上运行时替换插件文件待验证） |
+| [0010 总管先随 laoshi 分发，作为独立的包](0010-steward-ships-with-laoshi.md) | 已采纳（以后单独发布） |
