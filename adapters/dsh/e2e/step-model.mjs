@@ -84,7 +84,11 @@ http
 
     let reply;
     const step = last.role === "user" ? stepCommand(prompt) : null;
-    if (step) {
+    // host.mjs: "E2E_RUN {tool arguments}" asks for that one command.
+    const asked = last.role === "user" ? /E2E_RUN (\{.*\})/.exec(prompt) : null;
+    if (asked) {
+      reply = { tool: { description: "e2e", ...JSON.parse(asked[1]) } };
+    } else if (step) {
       reply = { tool: { description: `Write ${step.key} result`, command: step.command } };
       log({ step: step.key });
     } else if (last.role === "tool") {

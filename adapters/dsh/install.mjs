@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { removeSteward, setupSteward } from "./steward.mjs";
 
 export const id = "dsh";
 
@@ -16,9 +17,11 @@ export const options = {
   approvals: { type: "string" },
   "no-board": { type: "boolean" },
   "board-port": { type: "string" },
+  steward: { type: "boolean" },
+  "no-steward": { type: "boolean" },
 };
 
-const slash = (p) => p.split(path.sep).join("/");
+export const slash = (p) => p.split(path.sep).join("/");
 
 function dshHomeOf(args, config, env) {
   return path.resolve(args["dsh-home"] ?? config?.platform?.dsh?.home ?? env.DSH_HOME ?? path.join(os.homedir(), ".dsh"));
@@ -38,12 +41,18 @@ export function skillTargets(args, config, env = process.env) {
   return [{ dir, label: `dsh 的 skill 目录 ${dir}` }];
 }
 
-function runDsh(args, env, dshHome, cli) {
+/** Runs dsh for a home; returns what it printed. */
+export function runDsh(args, env, dshHome, cli) {
   const childEnv = { ...env, DSH_HOME: dshHome };
-  if (args["dsh-bin"]) execFileSync(process.execPath, [path.resolve(args["dsh-bin"]), ...cli], { env: childEnv, stdio: "pipe", windowsHide: true });
-  else if (process.platform === "win32") execFileSync(env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", ["dsh", ...cli].join(" ")], { env: childEnv, stdio: "pipe", windowsHide: true });
-  else execFileSync("dsh", cli, { env: childEnv, stdio: "pipe" });
+  if (args["dsh-bin"]) return execFileSync(process.execPath, [path.resolve(args["dsh-bin"]), ...cli], { env: childEnv, stdio: "pipe", windowsHide: true });
+  if (process.platform === "win32") return execFileSync(env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", ["dsh", ...cli].join(" ")], { env: childEnv, stdio: "pipe", windowsHide: true });
+  return execFileSync("dsh", cli, { env: childEnv, stdio: "pipe" });
 }
+
+export const extractVersion = (text) => /\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(text)?.[1] ?? null;
+
+/** The last line a failed command printed, for the report. */
+export const reasonOf = (error) => String(error.stderr || error.message || "").trim().split("\n").at(-1) || `退出码 ${error.status ?? "未知"}`;
 
 function hasProfileDep(profileDir) {
   try {
@@ -83,12 +92,13 @@ function copyPlugin(from, to) {
  * Replaces an installed plugin's files one by one, each through a rename: dsh may be running, and
  * pnpm may have hard-linked them to their source. dsh runs the new files after its next start.
  */
-function overwritePlugin(from, to) {
-  fs.mkdirSync(to, { recursive: true });
-  for (const name of fs.readdirSync(from)) {
-    const tmp = path.join(to, `.${name}.${process.pid}.tmp`);
-    fs.copyFileSync(path.join(from, name), tmp);
-    fs.renameSync(tmp, path.join(to, name));
+export function overwriteFiles(from, to, files = fs.readdirSync(from)) {
+  for (const file of files) {
+    const target = path.join(to, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = path.join(path.dirname(target), `.${path.basename(file)}.${process.pid}.tmp`);
+    fs.copyFileSync(path.join(from, file), tmp);
+    fs.renameSync(tmp, target);
   }
 }
 
@@ -109,7 +119,7 @@ export function setup({ kit, args, config, env = process.env, dry, report, home 
     return [];
   }
   if (!dry) copyPlugin(shipped, plugin);
-  if (!dry && args.refresh) overwritePlugin(plugin, installed);
+  if (!dry && args.refresh) overwriteFiles(plugin, installed);
   else if (!dry) {
     if (fs.existsSync(installed) || hasProfileDep(profileDir)) {
       try {
@@ -124,8 +134,7 @@ export function setup({ kit, args, config, env = process.env, dry, report, home 
       runDsh(args, env, dshHome, cli);
       added = true;
     } catch (error) {
-      const reason = String(error.stderr || error.message || "").trim().split("\n").at(-1) || `退出码 ${error.status ?? "未知"}`;
-      report("info", `dsh plugin add 没有成功（${reason}），改为直接复制到 profile`);
+      report("info", `dsh plugin add 没有成功（${reasonOf(error)}），改为直接复制到 profile`);
     }
     if (!added || !pluginMatches(plugin, installed)) {
       if (added) report("info", "dsh plugin add 后的插件文件与当前版本不一致，强制覆盖为最新插件文件");
@@ -167,9 +176,11 @@ export function setup({ kit, args, config, env = process.env, dry, report, home 
     }
     report("ok", `在 ${patchFile} 末尾挂载插件（审批策略 ${approvals}，需求看板${enableBoard ? "已启用" : "已关闭"}）`);
   }
+  const steward = setupSteward({ kit, args, env, dry, report, home, dshHome, profile, profileDir });
   return [
     `重启 dsh（profile ${profile}），即可在 dsh 左侧导航栏看到「需求看板」`,
     "运行 laoshi doctor 可检查插件、托管看板与页面挂载状态；也可随时运行 laoshi board 单独打开",
+    ...steward,
   ];
 }
 
@@ -254,6 +265,7 @@ export function uninstall({ args, config, env = process.env, report, home }) {
   const profile = args.profile ?? config?.platform?.dsh?.profile ?? "web";
   const profileDir = path.join(dshHome, "profiles", profile);
   const installed = path.join(profileDir, "node_modules", "laoshi-dsh-plugin");
+  if (home) removeSteward({ args, env, report, home, dshHome, profile, profileDir });
   if (fs.existsSync(installed) || hasProfileDep(profileDir)) {
     try {
       runDsh(args, env, dshHome, ["plugin", "--profile", profile, "remove", "laoshi-dsh-plugin"]);

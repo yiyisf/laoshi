@@ -1,0 +1,407 @@
+// The steward on a dsh host: runs the engine (lib/engine.mjs), offers it to the steward preset's
+// tools as the `steward` service (tools.mjs), and feeds the page (client.js) over /steward/api.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Engine } from "./lib/engine.mjs";
+import { createGit } from "./lib/git.mjs";
+import { createApi } from "./lib/api.mjs";
+import { createLaoshi } from "./lib/laoshi.mjs";
+import { search } from "./lib/recap.mjs";
+import { createSettings, projectOf } from "./lib/settings.mjs";
+import { createStore } from "./lib/store.mjs";
+import { buildTrace, describeCall, traceText } from "./lib/trace.mjs";
+import { missionText, taskText } from "./lib/view.mjs";
+
+export const name = "dsh-steward";
+export const inject = ["agents", "subagents", "sessionController", "approval", "shell"];
+
+/** Tools a worker must not have: the person talks to the steward only, and only the steward delegates. */
+const WORKER_DENY = [
+  ...["ask_user_question", "exit_plan_mode"], // talking to the person
+  ...["subagent", "subagent_fork", "list_subagent_models", "list_agents", "send_message", "wait_agent", "interrupt_agent", "session_send_message", "workflow", "ralph"], // other agents
+  ...["schedule_create", "schedule_edit", "schedule_list", "schedule_view", "create_goal", "update_goal", "get_goal"], // living on after the task
+  ...["plugin_manager", "plugin_market", "cordis_inspect", "cordis_define", "cordis_run", "cordis_stop", "cordis_undefine"], // the host itself
+  ...["mission_start", "mission_status", "mission_update", "mission_deliver", "mission_search", "laoshi"],
+];
+const WRITE_TOOLS = ["write", "edit", "apply_patch"];
+const LIVE = ["concurrency", "maxAgents", "maxRounds", "taskTimeoutMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "links"];
+
+/**
+ * @param {any} ctx
+ * @param {{ home?: string } & Record<string, unknown>} config every setting of lib/settings.mjs, and where to keep data
+ */
+export function apply(ctx, config = {}) {
+  const dshHome = process.env.DSH_HOME?.trim() ? path.resolve(process.env.DSH_HOME.trim()) : path.join(os.homedir(), ".dsh");
+  const home = config.home ? path.resolve(config.home) : path.join(dshHome, "steward");
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const logFile = path.join(home, "steward.log");
+  const log = (o) => {
+    try {
+      fs.appendFileSync(logFile, `${JSON.stringify({ at: new Date().toISOString(), ...o })}\n`);
+    } catch {}
+  };
+  const { home: _home, ...given } = config;
+  const settings = createSettings({ file: path.join(home, "settings.json"), config: given, log });
+  const store = createStore(home);
+  if (store.damaged.length) log({ damaged: store.damaged });
+  const timeout = () => AbortSignal.timeout(60_000);
+
+  async function agentOf(sessionId) {
+    const found = await ctx.sessionController.resolveAgent(sessionId);
+    if ("error" in found) throw found.error;
+    return found.agent;
+  }
+
+  /** Workers about to be created, by the id reserved for them: their tools are cut before their first step. */
+  const reserved = new Map();
+  /** Worker session → approval requests waiting for a person. */
+  const approvals = new Map();
+
+  ctx.on("agent/created", ({ agent }) => {
+    for (const tool of reserved.get(agent.id) ?? []) {
+      try {
+        agent.ctx.tools.restrict({ deny: [tool] });
+      } catch (e) {
+        // Before dsh 0.3 naming a tool this profile does not have is an error. Any other error must
+        // stop the worker: it would run with a tool it should not have.
+        if (!/names unknown/.test(String(e?.message))) throw e;
+      }
+    }
+  });
+
+  const ports = {
+    async spawn({ mission, role, label, prompt, cwd }) {
+      const parent = await agentOf(mission.sessionId);
+      const childId = crypto.randomUUID();
+      const abort = new AbortController();
+      reserved.set(childId, role.writes ? WORKER_DENY : [...WORKER_DENY, ...WRITE_TOOLS]);
+      try {
+        const a = await ctx.subagents.startActivation({
+          provider: "spawn",
+          childId,
+          label,
+          parent,
+          cwd,
+          prompt: [{ type: "text", text: prompt }],
+          agentPreset: role.preset ?? settings.value.workerPreset,
+          ...(role.model ? { agentOptions: role.model } : {}),
+          signal: abort.signal,
+          delivery: "caller", // the engine reads the result; the steward hears only what matters
+        });
+        const textOf = (blocks) => (blocks ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+        return {
+          childId: a.childId,
+          result: a.result.then((r) => ({ stopReason: r.stopReason, text: textOf(r.output), diagnostic: r.diagnostic })),
+          dispose: () => a.dispose(),
+        };
+      } finally {
+        reserved.delete(childId);
+      }
+    },
+
+    /** A check runs in dsh's shell, in its sandbox: commands come from a model, and run a worker's code. */
+    async run({ mission, command, cwd, signal, timeoutMs }) {
+      const policy = ctx.get("sandboxPolicy");
+      let sandboxPolicy;
+      if (policy) {
+        const session = ctx.agents.get(mission.sessionId)?.session;
+        const { mode } = policy.resolve(session ? { session } : {});
+        // A read-only chat still gets its checks: they write build output, inside the worktree only.
+        sandboxPolicy = { mode: mode === "read-only" ? "workspace-write" : mode, workspaceRoot: cwd };
+      }
+      const spec = ctx.shell.resolve({ command, workdir: cwd, timeoutMs, signal, ...(sandboxPolicy ? { sandboxPolicy } : {}) });
+      const r = await (await ctx.shell.execute(spec)).result();
+      const output = [r.stdout?.text, r.stderr?.text].filter((s) => s?.trim()).join("\n");
+      return { ok: r.exitCode === 0 && !r.timedOut && !r.aborted, code: r.exitCode, timedOut: r.timedOut, output };
+    },
+
+    async steer(mission, childId, text) {
+      await ctx.subagents.sendMessage(await agentOf(mission.sessionId), childId, [{ type: "text", text }], { signal: timeout() });
+    },
+
+    async notify(sessionId, text) {
+      const agent = await agentOf(sessionId);
+      const message = Object.freeze({
+        id: crypto.randomUUID(),
+        role: "user",
+        content: [{ type: "text", text: `[任务进展，由程序发出，不是用户说的话]\n${text}` }],
+        source: { kind: "agent-message", form: "relay", senderSessionId: sessionId },
+      });
+      agent.steer(message);
+    },
+
+    /** The person's words, said from the page instead of the composer. */
+    async say(sessionId, text) {
+      await ctx.sessionController.prompt({ requestId: `steward-${crypto.randomUUID()}`, sessionId, mode: "queue", content: [{ type: "text", text }] }, timeout());
+    },
+
+    async usage(childId) {
+      // The session list is written shortly after a session ends.
+      for (let i = 0; i < 4; i++) {
+        const { items } = await ctx.sessionController.list({}, timeout());
+        const u = items.find((x) => x.sessionId === childId)?.projections?.values?.tokenUsage;
+        const sum = Object.values(u ?? {}).reduce((n, v) => n + (typeof v === "number" ? v : 0), 0);
+        if (sum) return sum;
+        await new Promise((r) => setTimeout(r, 250 * (i + 1)));
+      }
+      return null;
+    },
+  };
+
+  const engine = new Engine({
+    store,
+    git: createGit({ noHooksDir: path.join(home, "no-hooks") }),
+    ports,
+    roles: settings.value.roles,
+    log,
+    config: Object.fromEntries(LIVE.map((k) => [k, settings.value[k]])),
+  });
+  // Changes on the page apply to the next step; what is running finishes as it began.
+  settings.onChange((v) => {
+    engine.roles = v.roles;
+    for (const k of LIVE) engine.config[k] = v[k];
+    engine.sweep();
+    engine.pump();
+  });
+
+  const laoshi = createLaoshi({
+    dshHome,
+    home,
+    log,
+    enabled: () => settings.value.laoshi !== false,
+    notify: (sessionId, text) => ports.notify(sessionId, text),
+    async openChat(cwd, text) {
+      const { sessionId } = await ctx.sessionController.create({ cwd });
+      await ports.say(sessionId, text);
+      return sessionId;
+    },
+  });
+
+  // ---- looking into an agent's session, without waking it
+
+  async function traceOf(parentSessionId, childSessionId) {
+    const request = { address: { kind: "subagent", parentSessionId, childSessionId, mode: "continuable" }, maxMessages: 1000 };
+    const page = await (ctx.sessionController.events ?? ctx.sessionController.page).call(ctx.sessionController, request, timeout());
+    return buildTrace(page.records.filter((r) => r.type === "event").map((r) => r.event));
+  }
+
+  async function models() {
+    const llm = ctx.get("llm");
+    if (!llm) return [];
+    const out = [];
+    for (const p of llm.listProviders()) {
+      const list = await Promise.race([Promise.resolve(llm.listModels(p.id)).catch(() => []), new Promise((r) => setTimeout(r, 4000, []))]);
+      for (const m of list) out.push({ provider: p.id, providerName: p.name ?? p.id, model: m.id, name: m.name ?? m.id });
+    }
+    return out;
+  }
+
+  /** What would go wrong later, found now. */
+  async function health() {
+    const { roles, projects } = settings.value;
+    const known = await models();
+    const out = [];
+    const say = (ok, name, text) => out.push({ ok, name, text });
+    if (settings.damaged) say(false, "本机设置", "settings.json 读不出来，现在没有生效；再次保存会另存旧文件并覆盖它");
+    for (const [id, r] of Object.entries(roles)) {
+      if (!r.model) continue;
+      const found = known.some((m) => m.provider === r.model.provider && m.model === r.model.model);
+      const listed = known.some((m) => m.provider === r.model.provider);
+      if (!found) say(false, `角色“${r.name}”`, listed ? `${r.model.provider} 里没有模型 ${r.model.model}` : `没有连接 ${r.model.provider}`);
+    }
+    for (const [id, p] of Object.entries(projects)) {
+      if (!fs.existsSync(p.path)) say(false, `项目“${id}”`, `目录不存在：${p.path}`);
+      else if (!(await engine.git.inspect(p.path))) say(false, `项目“${id}”`, "不是 git 仓库（或还没有提交），任务会直接在目录里改动，没有隔离和评审");
+      else {
+        try {
+          projectOf(p.path, projects);
+        } catch (e) {
+          say(false, `项目“${id}”`, e.message);
+        }
+      }
+    }
+    if (!out.length) say(true, "设置", known.length ? "角色的模型和项目目录都可以用" : "没有发现问题");
+    if (settings.value.laoshi !== false) say(laoshi.available() ? !laoshi.cached().error : null, "laoshi", laoshi.available() ? (laoshi.cached().error ?? "已连接，需求会显示在总览里") : "这个 dsh 没有装 laoshi 插件，不影响其他功能");
+    return out;
+  }
+
+  const page = createApi({ engine, store, settings, laoshi, ports, approvals, trace: traceOf, models, health });
+
+  // ---- what a worker is doing right now
+
+  ctx.on("tools/result", (exec) => {
+    const id = exec.agent?.id;
+    if (id && engine.activity.has(id)) engine.noteActivity(id, describeCall(exec));
+  });
+
+  let approvalSeq = 0;
+  ctx.on(
+    "approval/request",
+    async (req, next) => {
+      const id = req.agent?.id;
+      const owner = id && engine.owner(id);
+      if (!owner) return next();
+      const item = { id: ++approvalSeq, text: [req.toolName, req.reason].filter(Boolean).join("：").slice(0, 400) };
+      approvals.set(id, [...(approvals.get(id) ?? []), item]);
+      engine.changed(owner.mission);
+      try {
+        return await next(); // the person answers, in dsh's own dialog
+      } finally {
+        const rest = approvals.get(id).filter((a) => a !== item);
+        if (rest.length) approvals.set(id, rest);
+        else approvals.delete(id);
+        engine.changed(owner.mission);
+      }
+    },
+    { prepend: true },
+  );
+
+  // ---- the service behind the steward's tools
+
+  const { view } = page;
+  /** A chat sees and changes only its own missions. */
+  const own = (agent, id) => {
+    const mine = engine.list(agent.id);
+    if (!id) {
+      const open = mine.filter((m) => !["finished", "delivered", "cancelled"].includes(m.status));
+      if (open.length === 1) return open[0];
+      if (mine.length === 1) return mine[0];
+      throw new Error(mine.length ? `要写明 mission，这个对话里有：${mine.map((m) => `${m.id}（${m.title}）`).join("、")}` : "这个对话还没有任务单");
+    }
+    const m = mine.find((x) => x.id === id);
+    if (!m) throw new Error(`这个对话里没有任务单 ${id}`);
+    return m;
+  };
+  const cwdOf = (agent) => ctx.get("workingDirectory")?.get(agent.session) ?? agent.session.header.cwd ?? process.cwd();
+
+  const service = {
+    get roles() {
+      return engine.roles;
+    },
+    get projects() {
+      return settings.value.projects;
+    },
+    laoshi,
+    async start(exec, args) {
+      let directory = cwdOf(exec.agent);
+      if (args.project) {
+        const { projects } = settings.value;
+        directory = projects[args.project]?.path;
+        if (!directory) throw new Error(`没有登记名为 ${args.project} 的项目，可用：${Object.keys(projects).join("、") || "（无）"}`);
+      }
+      const m = await engine.start({ sessionId: exec.agent.id, callId: exec.callId, directory, title: args.title, goal: args.goal, tasks: args.tasks, checks: args.checks, priority: args.priority, after: args.after, project: projectOf(directory, settings.value.projects) });
+      const notes = [missionText(view(m)), m.status === "queued" ? "已经排队，前一份合并后会自动开始。" : "已经在后台开始。需要决定、卡住或全部完成时会通知你，不用反复查询。"];
+      if (m.dirtyAtStart) notes.push(`注意：仓库里有 ${m.dirtyAtStart} 处没提交的改动，执行者看不到它们；要合并时也需要先处理。请告诉用户。`);
+      if (m.kind === "plain") notes.push("注意：这个目录不是 git 仓库，执行者会直接在目录里改动，没有隔离、独立评审和合并确认。请告诉用户。");
+      return { mission: m.id, text: notes.join("\n\n") };
+    },
+    async status(exec, args) {
+      if (args.task && args.step) {
+        const m = own(exec.agent, args.mission);
+        const t = engine.task(m, args.task);
+        const a = t.attempts[args.step - 1];
+        if (!a) throw new Error(`任务 ${t.id} 只有 ${t.attempts.length} 个步骤`);
+        const head = `${t.title}，步骤 ${args.step}：${engine.roles[a.role]?.name ?? { check: "检查", merge: "合并" }[a.role] ?? a.role}，第 ${a.round} 轮，${a.outcome ?? "进行中"}`;
+        const body = a.childId ? traceText(await traceOf(m.sessionId, a.childId)) : (a.checks ?? []).map((c) => `\`${c.command}\` ${c.ok ? "通过" : `失败，退出码 ${c.code}`}\n${c.tail}`).join("\n\n") || "程序执行的步骤，没有更多记录";
+        return { mission: m.id, text: `${head}\n\n${body}` };
+      }
+      if (!args.mission && !args.task && engine.list(exec.agent.id).length !== 1) {
+        const all = engine.list(exec.agent.id);
+        return { mission: "", text: all.length ? all.slice(0, 10).map((m) => missionText(view(m))).join("\n\n") : "这个对话还没有任务单。" };
+      }
+      const m = own(exec.agent, args.mission);
+      return { mission: m.id, text: args.task ? taskText(view(m), args.task, store.readReport(m, args.task)) : missionText(view(m)) };
+    },
+    async update(exec, args) {
+      const m = own(exec.agent, args.mission);
+      const need = (key) => {
+        if (typeof args[key] !== "string" || !args[key].trim()) throw new Error(`action 为 ${args.action} 时要写 ${key}`);
+        return args[key].trim();
+      };
+      let extra = "";
+      if (args.action === "add_tasks") engine.addTasks(m.id, args.tasks);
+      else if (args.action === "retry") engine.retry(m.id, need("task"), args.message ?? "");
+      else if (args.action === "message") await engine.message(m.id, need("task"), need("message"));
+      else if (args.action === "cancel_task") extra = `已取消：${(await engine.cancelTask(m.id, need("task"))).cancelled.join("、")}`;
+      else if (args.action === "pause") engine.pause(m.id);
+      else if (args.action === "resume") engine.resume(m.id);
+      else if (args.action === "cancel_mission") await engine.cancel(m.id);
+      else if (args.action === "set_priority") engine.setPriority(m.id, need("priority"));
+      else if (args.action === "archive") engine.archive(m.id);
+      else throw new Error(`没有 action ${args.action}`);
+      return { mission: m.id, text: [extra, missionText(view(m))].filter(Boolean).join("\n\n") };
+    },
+    /** Every chat's missions, to read only: how something was done before. */
+    search(_exec, args) {
+      const found = search(engine.list(), args.query);
+      const text = found.slice(0, 8).map((m) => `${missionText(view(m)).slice(0, 1500)}\n时间：${m.createdAt.slice(0, 10)}；项目：${m.project ?? path.basename(m.directory)}${m.deliveredCommit ? `；提交 ${m.deliveredCommit.slice(0, 10)}` : ""}`);
+      return { mission: "", text: found.length ? `找到 ${found.length} 份${found.length > 8 ? "，列出最近 8 份" : ""}：\n\n${text.join("\n\n")}` : "没有找到相关的任务单。" };
+    },
+    async requirement(exec, args) {
+      const say = (text) => ({ mission: "", text });
+      const need = (key) => {
+        if (typeof args[key] !== "string" || !args[key].trim()) throw new Error(`action 为 ${args.action} 时要写 ${key}`);
+        return args[key].trim();
+      };
+      const line = (r) => `- ${r.title}（key：${r.key}，项目 ${r.project}）：${r.stage}${r.running ? `，正在${r.now ?? "运行"}` : ""}${r.waiting?.questions.length ? `\n  等用户回答：${r.waiting.questions.join("；")}` : r.waiting?.reason ? `\n  原因：${r.waiting.reason}` : ""}`;
+      if (args.action === "list") {
+        const items = await laoshi.list({ maxAge: 3000 });
+        const aligning = laoshi.handoffs.filter((h) => !h.key).slice(-5).map((h) => `- ${h.title}：已交给 laoshi，在它自己的对话里对齐`);
+        return say([...items.map(line), ...aligning].join("\n") || "laoshi 里没有进行中的需求。");
+      }
+      if (args.action === "start") {
+        let directory = cwdOf(exec.agent);
+        if (args.project) directory = settings.value.projects[args.project]?.path ?? directory;
+        await laoshi.begin({ directory, text: need("text"), title: args.title, from: exec.agent.id });
+        return say("已经新开了一个 laoshi 对话，它会和用户逐项对齐需求。请告诉用户：在左侧对话列表或“总管”页里打开它，回答它的问题。需要用户处理或做完时会通知你。");
+      }
+      const r = await laoshi.find(need("key"));
+      if (args.action === "detail") {
+        const d = await laoshi.detail(r.key);
+        const doc = d.files?.includes("report.md") ? "report.md" : d.files?.includes("spec.md") ? "spec.md" : null;
+        const content = doc ? (await laoshi.document(r.key, doc)).content : "";
+        return say([line(r), `文档：${(d.files ?? []).join("、")}`, ...(d.steps ?? []).slice(-12).map((s) => `- ${s.title}：${s.result ?? s.outcome ?? "进行中"}`), doc ? `\n${doc}：\n${content.slice(0, 12_000)}` : ""].join("\n"));
+      }
+      if (args.action === "approve") {
+        const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "laoshi", callId: exec.callId, reason: `确认需求“${r.title}”的方案，laoshi 会开始开发`, signal: exec.signal });
+        if (outcome !== "allowed-once") return say("用户没有确认方案。请用户在需求看板里看过方案后再决定。");
+      }
+      return say(await laoshi.run(r.key, args.action, args.text));
+    },
+    /** Merging into the person's branch is the one step the program itself asks the person about. */
+    async deliver(exec, args) {
+      const m = own(exec.agent, args.mission);
+      const problem = await engine.deliverable(m.id);
+      if (problem) throw new Error(problem);
+      const outcome = await ctx.approval.request({
+        agent: exec.agent,
+        toolName: "mission_deliver",
+        callId: exec.callId,
+        reason: `把“${m.title}”的改动合并到 ${m.baseBranch}：${m.stat.files} 个文件，+${m.stat.add} -${m.stat.del}`,
+        signal: exec.signal,
+      });
+      if (outcome !== "allowed-once") {
+        const never = ctx.approval.effectivePolicy?.(exec.agent.session) === "never";
+        return { mission: m.id, text: `没有合并：${never ? "这个对话设为不询问用户，程序不能替用户决定。请用户换成会询问的权限模式，或自己执行" : "用户没有批准。需要的话用户可以自己执行"} \`git merge --no-ff ${m.branch}\`。改动仍在这个分支上。` };
+      }
+      await engine.deliver(m.id);
+      return { mission: m.id, text: `已合并到 ${m.baseBranch}，提交 ${m.deliveredCommit.slice(0, 10)}。没有推送。` };
+    },
+  };
+  ctx.provide("steward", service);
+
+  ctx.inject(["webServer"], (scope) => void page.mount(scope));
+
+  // Once the host has settled: spawning needs the chat's agent, its preset and the model providers.
+  const start = setTimeout(() => engine.recover(), 3_000);
+  const timers = [setInterval(() => engine.sweep(), 3_600_000), setInterval(() => laoshi.follow().catch((e) => log({ laoshi: String(e?.message ?? e) })), 60_000)];
+  for (const t of timers) t.unref?.();
+  ctx.effect(() => async () => {
+    clearTimeout(start);
+    timers.forEach(clearInterval);
+    await engine.close();
+  });
+  log({ started: true, missions: store.missions.size });
+}

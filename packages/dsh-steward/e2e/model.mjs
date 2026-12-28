@@ -1,0 +1,110 @@
+// A scripted OpenAI-compatible model for run.mjs: plays the steward, the workers and the reviewers
+// for one small mission. It checks the wiring on a real dsh, not a model's judgement.
+//   node model.mjs <port> <log> [pace-ms]
+import fs from "node:fs";
+import http from "node:http";
+
+const [port, logFile, pace = "300"] = process.argv.slice(2);
+const log = (o) => fs.appendFileSync(logFile, `${JSON.stringify(o)}\n`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const textOf = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? "").join(""));
+const json = (o) => `\`\`\`json\n${JSON.stringify(o)}\n\`\`\``;
+
+export const PLAN = {
+  title: "待办工具支持截止日期",
+  goal: "todo 命令可以给待办设置截止日期，列表按截止日期排序，并标出已经过期的",
+  checks: ["node --test"],
+  tasks: [
+    { id: "survey", title: "摸清现有数据格式", role: "researcher", brief: "看清 store.js 如何保存待办，说明新增 due 字段会影响哪些地方。" },
+    { id: "store", title: "保存截止日期", brief: "在 store.js 的 add 函数里增加可选的 due 参数，格式为 YYYY-MM-DD，非法日期要报错。", acceptance: ["add 支持 due", "非法日期报错"], checks: ["node --test"], depends_on: ["survey"] },
+    { id: "format", title: "显示与过期标记", brief: "新增 format.js，导出 format(todo, today)，过期的待办在行尾加上（已过期）。", acceptance: ["过期待办有标记", "没有日期的不受影响"], checks: ["node --test"], depends_on: ["survey"] },
+    { id: "docs", title: "更新使用说明", brief: "在 README.md 里补充截止日期的用法和示例，写明日期格式。", acceptance: ["README 有示例"], review: false },
+    { id: "sort", title: "列表按日期排序", brief: "新增 list.js，导出 list(todos)，按 due 从近到远排序，没有日期的放在最后。", acceptance: ["有日期的在前", "不改动传入的数组"], checks: ["node --test"], depends_on: ["store", "format"] },
+  ],
+};
+// The second mission waits for the first to be merged, and its worker has a question.
+export const NEXT = {
+  title: "待办可以导出",
+  goal: "todo 命令可以把待办导出成 CSV 文件，包含截止日期",
+  tasks: [{ id: "export", title: "导出为 CSV", brief: "新增 export.js，导出 toCsv(todos)，列为标题和截止日期。依赖截止日期那份工作的 store.js。", acceptance: ["第一行是表头"], checks: ["test -f format.js", "node --test"], review: false }],
+};
+const test = (file, body) => `printf '%s\\n' "import test from 'node:test'; import assert from 'node:assert/strict';" "${body}" > ${file}.test.js`;
+// Each entry: one turn of that task's worker, as the commands it runs.
+const WORK = {
+  store: [["printf '%s\\n' 'export function add(todos, title, due) { return [...todos, { title, due }]; }' > store.js"], [`printf '%s\\n' 'export function add(todos, title, due) {' '  if (due !== undefined && !/^\\d{4}-\\d{2}-\\d{2}$/.test(due)) throw new Error("bad date");' '  return [...todos, { title, due }];' '}' > store.js`, test("store", "import { add } from './store.js'; test('bad date', () => assert.throws(() => add([], 'a', 'x')));")]],
+  format: [["printf '%s\\n' 'export const format = (t, today) => t.title;' > format.js", test("format", "import { format } from './format.js'; test('overdue', () => assert.match(format({ title: 'a', due: '2020-01-01' }, '2021-01-01'), /已过期/));")], ["printf '%s\\n' 'export const format = (t, today) => t.title + (t.due && t.due < today ? \"（已过期）\" : \"\");' > format.js"]],
+  docs: [["printf '\\n## 截止日期\\n\\ntodo add 买菜 --due 2026-01-31\\n' >> README.md"]],
+  sort: [["test -f format.js && test -f store.js && printf '%s\\n' 'export const list = (todos) => [...todos].sort((a, b) => (a.due ?? \"9\").localeCompare(b.due ?? \"9\"));' > list.js", "touch /usr/steward-escape 2>&1 | head -1; true"]],
+};
+WORK.export = [["printf '%s\\n' 'export const toCsv = (todos) => [\"标题,截止日期\", ...todos.map((t) => t.title + \",\" + (t.due ?? \"\"))].join(\"\\n\");' > export.js"]];
+const call = (name, args) => ({ call: { name, args } });
+
+function steward(msgs, tools) {
+  const last = msgs.at(-1);
+  const first = /（(m\d{4}-[0-9a-f]{6})）/.exec(msgs.map((m) => textOf(m.content)).join("\n"))?.[1];
+  if (last.role === "tool") {
+    const text = textOf(last.content);
+    return text.includes("已合并到") ? "已经合并到 main，没有推送。" : text.includes("新开了一个 laoshi 对话") ? "已经交给 laoshi，请到新的对话里回答它的问题。" : text.includes("已经排队") ? "导出要用到截止日期，我排在它合并之后，到时候自动开始。" : text.includes("已经在后台开始") ? "我分成了 5 块来做：先摸清现有格式，再同时做保存和显示，最后做排序；使用说明一起更新。做完我来汇报。" : text.slice(0, 200);
+  }
+  const said = textOf(last.content);
+  if (said.includes("由程序发出")) return said.includes("全部完成并通过验收") ? "截止日期功能做好了：可以设置日期、过期会标出、列表按日期排序，测试全部通过。\n\n其中保存日期那块，评审发现漏了非法日期的检查，已经补上。\n\n要合并到 main 吗？" : "收到。";
+  if (said.includes("交给 laoshi")) return call("laoshi", { action: "start", title: "订单可以改地址", text: "用户下单后、发货前可以自己修改收货地址" });
+  if (said.includes("请分析")) return call("mission_status", { mission: /任务单 (m\S+?)，/.exec(said)[1], task: /任务 ([a-z-]+)）/.exec(said)[1], step: Number(/第 (\d+) 步/.exec(said)[1]) });
+  if (said.includes("合并吧")) return call("mission_deliver", { mission: first });
+  if (said.includes("导出")) return call("mission_start", { ...NEXT, after: first });
+  if (said.includes("截止日期")) return call("mission_start", PLAN);
+  return `可用工具：${tools.join(",")}`;
+}
+
+function worker(msgs, prompt) {
+  const title = /你的任务：(.*)/.exec(prompt)[1];
+  const task = [...PLAN.tasks, ...NEXT.tasks].find((t) => t.title === title);
+  const done = msgs.filter((m) => m.role === "tool").length;
+  if (task.id === "export" && !prompt.includes("补充说明")) return json({ status: "blocked", question: "已经过期的待办要不要一起导出？建议一起导出。" });
+  if (task.role === "researcher") return done === 0 ? call("bash", { command: "cat store.js", description: "查看保存待办的代码" }) : `store.js 第 1 行的 add 只保存 title，没有校验。新增 due 只影响 add 和显示。\n\n${json({ status: "done", summary: "待办只有 title 一个字段，新增 due 不影响已有数据" })}`;
+  const commands = WORK[task.id][prompt.includes("注意：返工") ? 1 : 0] ?? [];
+  return done < commands.length ? call("bash", { command: commands[done], description: ["修改代码", "补充测试"][done] ?? "继续" }) : `改好了。\n\n${json({ status: "done", summary: `${title}已完成` })}`;
+}
+
+function reviewer(msgs, prompt) {
+  if (!msgs.some((m) => m.role === "tool")) return call("bash", { command: `${/git diff [0-9a-f]+ HEAD/.exec(prompt)[0]}; cat store.js`, description: "查看改动" });
+  const missing = prompt.includes("任务：保存截止日期") && !textOf(msgs.at(-1).content).includes("bad date");
+  return json(missing ? { verdict: "fail", summary: "非法日期没有报错", findings: [{ severity: "blocker", where: "store.js:1", what: "add 直接保存 due，传入 abc 也会成功" }] } : { verdict: "pass", summary: "验收标准逐条核对通过", findings: [] });
+}
+
+let seq = 0;
+http
+  .createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    if (req.method === "GET") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "scripted", object: "model" }] }));
+    const { messages, tools = [], stream } = JSON.parse(body);
+    const names = tools.map((t) => t.function.name);
+    const msgs = messages.filter((m) => m.role !== "system" && m.role !== "developer");
+    const users = msgs.filter((m) => m.role === "user").map((m) => textOf(m.content));
+    const review = users.find((u) => u.includes("你是独立评审"));
+    const work = users.find((u) => u.includes("你负责一项大任务中的一部分"));
+    const who = review ? "reviewer" : work ? "worker" : names.includes("mission_start") ? "steward" : "other";
+    // dsh appends context snapshots as user messages; the steward answers the last real one.
+    const spoken = msgs.filter((m) => m.role !== "user" || /由程序发出|截止日期|合并吧|导出|请分析|交给 laoshi|有哪些工具/.test(textOf(m.content)));
+    let reply;
+    try {
+      reply = who === "reviewer" ? reviewer(msgs, review) : who === "worker" ? worker(msgs, work) : who === "steward" && spoken.length ? steward(spoken, names) : "好的";
+    } catch (e) {
+      reply = `script error: ${e.stack}`;
+    }
+    log({ who, tools: names, reply, last: textOf(msgs.at(-1)?.content).slice(0, 400), system: who === "steward" ? textOf(messages[0].content).slice(0, 6000) : undefined });
+    await sleep(Number(pace) * (who === "steward" ? 1 : 2));
+    const id = `c${++seq}`;
+    const delta = typeof reply === "string" ? { role: "assistant", content: reply } : { role: "assistant", content: null, tool_calls: [{ index: 0, id: `call_${id}`, type: "function", function: { name: reply.call.name, arguments: JSON.stringify(reply.call.args) } }] };
+    const finish_reason = typeof reply === "string" ? "stop" : "tool_calls";
+    const usage = { prompt_tokens: Math.ceil(body.length / 4), completion_tokens: 50, total_tokens: Math.ceil(body.length / 4) + 50 };
+    if (!stream) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, object: "chat.completion", model: "scripted", choices: [{ index: 0, message: delta, finish_reason }], usage }));
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const chunk = (o) => res.write(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", model: "scripted", ...o })}\n\n`);
+    chunk({ choices: [{ index: 0, delta, finish_reason: null }] });
+    chunk({ choices: [{ index: 0, delta: {}, finish_reason }] });
+    chunk({ choices: [], usage });
+    res.end("data: [DONE]\n\n");
+  })
+  .listen(Number(port), "127.0.0.1");

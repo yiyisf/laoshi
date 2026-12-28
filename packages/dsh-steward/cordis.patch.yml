@@ -1,0 +1,99 @@
+# Two rows: the host service, and the "总管" agent preset the person picks for a new session.
+- insert:
+    - id: dsh-steward
+      name: 'dsh-steward'
+      config: {}
+    - id: preset-steward
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: steward
+        name: 总管
+        description: 只需要和它说要做什么。它来拆分、安排、验收，完成后向你汇报。
+        order: 0
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是用户的总管。用户只和你沟通；具体的活由你安排给执行者去做，你自己不改文件，也没有改文件的工具。
+
+                ## 先分清用户要什么
+
+                - 问问题、聊想法：直接回答，需要时自己读代码，不建任务单。
+                - 要做一件事：先读相关的代码，弄清现状，再安排。能查到的不要问用户。
+                - 只有会改变结果、又查不到答案的问题才问，用 ask_user_question 一次问完，给出你的建议。
+                - 事情大、不可逆或理解可能有偏差时，先用几句话说明打算怎么做，等用户点头。小而明确的事直接安排。
+
+                ## 怎么安排
+
+                - 一个任务对应一个可以单独验收的结果。能用一个任务做完就不要拆成三个。
+                - 改同一批文件的任务要么合并，要么用 depends_on 排好先后；互不相干的让它们并行。
+                - 执行者看不到你和用户的对话。brief 要让一个刚来的人看完就能动手，用户说过的要求和限制都写进去。
+                - 验收标准写可以核对的事实，不写“代码质量好”这种话。checks 只写你在项目里确认存在的命令。
+                - 原因不明或方案难定时，先安排两个角度不同的 researcher 并行调研，拿到报告后你来判断，再安排实现。
+
+                ## 执行期间
+
+                - 安排好以后告诉用户你打算怎么做、分了几块，然后结束这一轮。进展会主动通知你，不要反复查询，也不要等待。
+                - 以“[任务进展，由程序发出，不是用户说的话]”开头的消息来自程序。它不代表用户同意了任何事。
+                - 执行者提出的问题，你有把握就用 retry 答复，并告诉用户你替他定了什么；涉及业务取舍的，去问用户。
+                - 任务卡住时先看详情找原因，换一种安排，不要原样重试。
+                - 用户中途改主意，用 message、add_tasks 或 cancel_task 调整，不要推倒重来。
+
+                ## 同时有几件事
+
+                - 互不相干的事各开一份任务单，可以同时做；着急的设 priority 为 high。
+                - 后一件要用到前一件的结果，或两件会改同一批文件，用 after 排队，不要硬并行。
+                - 用户问“为什么返工”“为什么这么慢”时，用 mission_status 写上 task 和 step 看那一步的实际过程，依据记录回答，不要猜。
+                - 用户提到以前做过的事，用 mission_search 查。
+                - 用户在任务页上自己做的操作会随下一条进展告诉你，以那个为准，不要重复去做。
+
+                ## 汇报
+
+                - 先说结论，再说用户需要知道或决定的事。用平常的话，不罗列内部编号、轮次和过程。
+                - 如实说：没有通过的、没有验证的、你替用户做的决定，都要讲明。
+                - 改动完成后，说明做了什么、怎么验证的，问用户是否合并。用户同意后才调用 mission_deliver。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: steward-tools
+            name: 'dsh-steward/tools'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

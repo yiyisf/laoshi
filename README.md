@@ -4,7 +4,7 @@
 
 laoshi 是一套与 agent 平台无关的需求开发体系：在平台的对话里输入 `/laoshi` 和一句话，AI 用访谈的方式和你把需求谈清楚，写成需求说明请你确认；之后由一组分工明确的 agent 在后台完成方案设计、实现、评审和验证，每一步都有产出文件和验收门，流程由程序保证，而不是由 AI 或人即兴发挥。只做本地提交，合并和上线仍由人决定。
 
-支持的平台：**Paseo**（`0.11–0.22`，内置 Paseo 需求插件）、**DeepSeek Harness**（`dsh 0.2.x`，内置 dsh 插件和需求看板）、**摸高**（以专家形式使用）。所有平台都可以用 `laoshi board` 打开本机的需求看板。
+支持的平台：**Paseo**（`0.11–0.22`，内置 Paseo 需求插件）、**DeepSeek Harness**（`dsh 0.2.x–0.3.x`，内置 dsh 插件和需求看板，可选装[总管](packages/dsh-steward/README.md)）、**摸高**（以专家形式使用）。所有平台都可以用 `laoshi board` 打开本机的需求看板。
 
 文档站点：<https://yiyisf.github.io/laoshi/>（装好后运行 `laoshi docs` 可在本机离线打开）。
 

@@ -2,6 +2,24 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
+## 0.5.0-beta.3 - 未发布
+
+测试版（npm `beta` 标签，GitHub Pre-release）：支持 dsh 0.3，试用总管。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
+
+### 使用者会看到的变化
+
+- **支持 dsh `0.3.x`**：范围从 `0.2.x` 扩大到 `>=0.2.0 <0.4.0`。
+- **总管（选装，测试中）**：一个 dsh 助手。你只说要做什么，它拆分任务、安排多个 agent 并行执行、检查和评审，你同意后才合并。适合修缺陷、重构、调研这类工程上的事；业务需求仍用 `/laoshi`。laoshi 的需求也显示在"总管"页里，等你确认的可以直接处理。安装：`laoshi install --platform dsh --steward`，需要 dsh `0.2.2-rc.5` 或更新。
+
+### 升级须知
+
+- 不写 `--steward` 不会装总管，已有的流程和配置不变。装过以后随 laoshi 更新；移除用 `laoshi install --platform dsh --no-steward`。
+- 装了总管后，dsh 升级到 `0.4` 之前要先更新或移除它，否则 dsh 不能启动。
+
+### 使用前要知道
+
+- 在 Linux 上用真实的 dsh `0.3.0-rc.5` 和 `0.2.2-rc.5` 检查过，模型是模拟的。还没有用真实模型、也没有在 Windows 的 dsh 上用过总管。
+
 ## 0.5.0-beta.2 - 2026-12-26
 
 测试版（npm `beta` 标签，GitHub Pre-release）：试用自动更新。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。

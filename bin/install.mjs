@@ -56,7 +56,8 @@ if (args.help) {
   --refresh             只刷新已经装过的 skill 和插件，不新装插件（自动更新用）
   --uninstall           卸载 skill 和平台的设置（安装根保留）
 Paseo 的选项：--no-plugin（不装 Paseo 需求插件，以后升级也不装）、--with-plugin（重新装上）
-dsh 的选项：--dsh-home <DSH_HOME> --profile <名称> --dsh-bin <dsh 的 bin.js> --approvals ask|allow --no-board --board-port <端口>`);
+dsh 的选项：--dsh-home <DSH_HOME> --profile <名称> --dsh-bin <dsh 的 bin.js> --approvals ask|allow --no-board --board-port <端口>
+  --steward（另外装上总管，以后随 laoshi 更新）、--no-steward（移除 laoshi 装的总管）`);
   process.exit(0);
 }
 const dry = args["dry-run"] || args.check;
