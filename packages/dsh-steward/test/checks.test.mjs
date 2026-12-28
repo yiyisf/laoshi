@@ -55,8 +55,16 @@ test("a sandbox that does not start is said plainly, not reported as a failed ch
   assert.deepEqual(await runCheck(failed.ctx, request(), "win32"), { ok: false, code: 1, timedOut: false, output: "out\n1 test failed" });
 });
 
+test("what the Windows sandbox refuses is not blamed on the code; outside the sandbox it is a plain failure", async () => {
+  for (const stderr of ["Error: spawn EPERM", "Error: spawn node.exe EPERM", "bash.exe: *** fatal error - NtCreateDirectoryObject(x): 0xC0000022", "bash.exe: *** fatal error - couldn't create signal pipe, Win32 error 5"]) {
+    const { ctx } = host({ shell: PWSH, end: () => ({ exitCode: 1 }), stderr });
+    await assert.rejects(runCheck(ctx, request(), "win32"), /和代码对不对无关.*完全权限/);
+    assert.equal((await runCheck(ctx, request({ sandboxPolicy: { mode: "danger-full-access", workspaceRoot: "/w" } }), "win32")).ok, false);
+  }
+});
+
 test("a check that runs too long is a timeout", async () => {
-  const { ctx } = host({ shell: PWSH, end: (spec) => new Promise((resolve) => spec.signal.addEventListener("abort", () => resolve({ exitCode: null }))) });
+  const { ctx } = host({ shell: PWSH, end: (spec) => new Promise((resolve) => spec.signal.addEventListener("abort", () => resolve({ exitCode: 1 }))) });
   const alive = setTimeout(() => {}, 5000); // the deadline's own timer does not keep the process up
   const r = await runCheck(ctx, request({ timeoutMs: 30 }), "win32").finally(() => clearTimeout(alive));
   assert.deepEqual([r.ok, r.timedOut], [false, true]);

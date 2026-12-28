@@ -104,3 +104,5 @@ laoshi install --platform dsh --steward
 | `/laoshi` 找不到 | 确认 `<dsh 目录>/skills/laoshi/SKILL.md` 存在；dsh 的 `DSH_HOME` 和安装时的 `--dsh-home` 要一致 |
 | 左侧栏没有"需求看板" | 安装后没有重启 dsh，或安装时用了 `--no-board`；`laoshi doctor` 会显示看板的运行和挂载状态 |
 | 步骤 agent 执行命令失败，提示 PowerShell 不可用 | 团队的 bash 插件没有在这个 profile 中启用 |
+| 总管的任务卡住，提示 `sandbox mode "workspace-write" is requested but no sandbox backend is usable` 和 `powershell.exe` | 0.5.0-beta.4 及更早的总管用 PowerShell 运行检查命令。更新 laoshi 并重启 dsh，之后改用 `cmd.exe` |
+| 总管的任务卡住，提示 dsh 的沙箱不允许检查命令启动它需要的程序 | dsh 的 Windows 沙箱会拦住多数前端测试框架和 Git Bash。在那个对话的权限里改为“完全权限”再点重试；这样检查命令能写的范围不再受限 |

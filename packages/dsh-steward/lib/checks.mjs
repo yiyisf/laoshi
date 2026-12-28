@@ -10,11 +10,17 @@ const isPowerShell = (shell) => (shell.program ? shell.program.dialect === "pwsh
 /** Whether checks are written for cmd.exe rather than for dsh's own shell. */
 export const usesCmd = (ctx, platform = process.platform) => platform === "win32" && isPowerShell(ctx.shell) && Boolean(ctx.get("subprocess"));
 
+const ADVICE = "可以在这个对话的权限里改为“完全权限”再点重试，检查命令就不经过沙箱；或者换一个不受影响的检查命令。";
+
 /** The sandbox itself did not start: nothing about the code was checked, and no rework can fix it. */
-const sandboxBroken = (detail) =>
-  new Error(
-    `检查命令没有运行：dsh 的沙箱在这台机器上启动不了它（${String(detail).trim().slice(0, 300)}）。可以在这个对话的权限里改为“完全权限”再点重试，检查命令就不经过沙箱；或者请管理员处理沙箱的权限。`,
-  );
+const sandboxBroken = (detail) => new Error(`检查命令没有运行：dsh 的沙箱在这台机器上启动不了它（${String(detail).trim().slice(0, 300)}）。${ADVICE}`);
+
+/**
+ * What dsh's Windows sandbox does not let a command do, whatever the code is like: Node starting a
+ * process it talks to through pipes (most test runners), and Git Bash creating its shared objects.
+ */
+const REFUSED = [/\bspawn(?:Sync)? (?:\S+ )?EPERM\b/, /fatal error - (?:NtCreateDirectoryObject|couldn't create signal pipe).*/];
+const refusedBySandbox = (text) => REFUSED.map((re) => re.exec(text)?.[0]).find(Boolean);
 
 /**
  * The command travels in a variable that cmd.exe expands before it parses the line. As an argument
@@ -31,7 +37,7 @@ export function cmdLine(command, env = process.env) {
 async function runInCmd(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy }) {
   const { argv: plain, env } = cmdLine(command);
   let argv = plain;
-  let rules = [];
+  let rules = null; // what tells that the sandbox failed; null outside it
   if (sandboxPolicy && sandboxPolicy.mode !== "danger-full-access") {
     const sandbox = ctx.get("sandbox");
     if (!sandbox) throw sandboxBroken("没有可用的沙箱");
@@ -49,9 +55,13 @@ async function runInCmd(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy })
     if (!signal.aborted && !deadline.aborted) throw e;
   }
   const [stdout, stderr] = [handle.collected.stdout, handle.collected.stderr].map((r) => r?.readFrom(0).text ?? "");
-  const broken = exitCode && stderr.split(/\r?\n/).find((line) => rules.some((r) => (!r.allowedExitCodes || r.allowedExitCodes.includes(exitCode)) && r.fatalSignatures.some((s) => s.trim() && line.toLowerCase().includes(s.toLowerCase()))));
+  const broken = exitCode && stderr.split(/\r?\n/).find((line) => rules?.some((r) => (!r.allowedExitCodes || r.allowedExitCodes.includes(exitCode)) && r.fatalSignatures.some((s) => s.trim() && line.toLowerCase().includes(s.toLowerCase()))));
   if (broken) throw sandboxBroken(broken);
-  return { exitCode, timedOut: deadline.aborted && exitCode === null, aborted: signal.aborted, stdout: { text: stdout }, stderr: { text: stderr } };
+  // Windows ends a process with an exit code of 1, not with a signal.
+  const timedOut = deadline.aborted && exitCode !== 0;
+  const refused = rules && exitCode && !timedOut && !signal.aborted && refusedBySandbox(`${stdout}\n${stderr}`);
+  if (refused) throw new Error(`检查没有得到结果：dsh 的沙箱不允许 \`${command}\` 启动它需要的程序（${refused.slice(0, 200)}），和代码对不对无关。${ADVICE}`);
+  return { exitCode, timedOut, aborted: signal.aborted, stdout: { text: stdout }, stderr: { text: stderr } };
 }
 
 async function runInShell(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy }) {

@@ -107,7 +107,8 @@ export function apply(ctx, config = {}) {
       const policy = ctx.get("sandboxPolicy");
       let sandboxPolicy;
       if (policy) {
-        const session = ctx.agents.get(mission.sessionId)?.session;
+        // The chat's own mode, also when dsh has not loaded the chat since it started.
+        const session = (await agentOf(mission.sessionId).catch(() => null))?.session;
         const { mode } = policy.resolve(session ? { session } : {});
         // A read-only chat still gets its checks: they write build output, inside the worktree only.
         sandboxPolicy = { mode: mode === "read-only" ? "workspace-write" : mode, workspaceRoot: cwd };

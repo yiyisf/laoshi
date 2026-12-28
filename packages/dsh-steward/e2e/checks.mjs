@@ -94,7 +94,9 @@ if (!fs.existsSync(resultFile)) {
       check(`${mode}：${mode === "workspace-write" ? "不能" : "能"}写工作目录以外`, r.outside.ok === (mode !== "workspace-write"), r.outside);
       check(`${mode}：找不到的命令算没通过`, r.missing.ok === false && !r.missing.error, r.missing);
       check(`${mode}：超时`, r.slow.timedOut === true, r.slow);
-      for (const id of ["nodeTest", "bash"]) console.log(`  ${mode}：${commands[id]} → ${r[id].ok ? "通过" : JSON.stringify(r[id]).slice(0, 900)}`);
+      // dsh's Windows sandbox refuses both (Git Bash only until one runs outside it): that must be said, not reported as failed code.
+      const refused = (x) => process.platform === "win32" && mode === "workspace-write" && /和代码对不对无关/.test(x.error ?? "");
+      for (const id of ["nodeTest", "bash"]) check(`${mode}：${commands[id]}${refused(r[id]) ? "（沙箱不允许，已说明）" : ""}`, r[id].ok || refused(r[id]), r[id]);
     }
   }
 }
