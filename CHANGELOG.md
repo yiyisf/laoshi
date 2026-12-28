@@ -2,10 +2,23 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
-## 未发布
+## 0.5.0-beta.5 - 2026-12-28
+
+测试版（npm `beta` 标签，GitHub Pre-release）：修复禁止 PowerShell 的 Windows 上总管不能运行检查命令。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
+
+### 使用者会看到的变化
 
 - **修复：禁止 PowerShell 的 Windows 上，总管的任务卡在检查这一步**（提示 `no sandbox backend is usable` 和 `powershell.exe`）。检查命令现在由 `cmd.exe` 执行，仍在 dsh 的沙箱里。
 - 检查命令被 dsh 的 Windows 沙箱拦住时（多数前端测试框架、Git Bash），任务会停下并说明怎么处理，不再当成代码没通过而反复返工。
+
+### 升级须知
+
+- 更新后重启一次 dsh，再在卡住的任务上点“重试”。
+- 执行者自己运行命令仍用 dsh 提供的命令工具：禁止 PowerShell 的机器上，团队的 bash 插件要在同一个 profile 中启用。
+
+### 使用前要知道
+
+- 检查命令在禁止 PowerShell 的 Windows 上用真实的 dsh `0.3.0-rc.5` 和 `0.2.2-rc.5` 验证过。还没有在 Windows 上用真实模型完整跑过总管的任务。
 
 ## 0.5.0-beta.4 - 2026-12-28
 
