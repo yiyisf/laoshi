@@ -1191,7 +1191,7 @@ function renderExtensionsCard(container, detail) {
     if (x.ref) {
       // The platform's own number for what this stage registered there.
       meta.append(meta.textContent ? " · 编号 " : "编号 ");
-      if (/^https?:\/\//.test(x.url || "")) {
+      if ((x.url || "").startsWith("https://") || (x.url || "").startsWith("http://")) {
         const a = el("a", "", x.ref);
         a.href = x.url;
         a.target = "_blank";
