@@ -25,7 +25,7 @@ test("settings: the page's change wins over the profile's, can be undone, and su
   assert.deepEqual(again.describe().fields.filter((f) => ["concurrency", "maxRounds"].includes(f.key)).map((f) => [f.source, f.inherited]), [["mine", 2], ["default", 3]]);
   again.change({ unset: ["concurrency"] });
   assert.equal(again.value.concurrency, 2);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 });
 
 test("settings: wrong values are refused with what to correct, and nothing is saved", () => {

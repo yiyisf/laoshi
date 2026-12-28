@@ -13,6 +13,8 @@ import { createStore } from "../lib/store.mjs";
 export const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "steward-")));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 let seq = 0;
+/** The checks in these tests are written for a POSIX shell; Git for Windows brings one. */
+const shell = process.platform === "win32" ? path.resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe") : true;
 export const fresh = (name) => path.join(root, `${name}${++seq}`);
 
 export const sh = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -22,7 +24,7 @@ export const write = (cwd, file, text) => fs.writeFileSync(path.join(cwd, file),
 export const until = async (fn, what = "condition", ms = 20_000) => {
   const end = Date.now() + ms;
   while (!fn()) {
-    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    if (Date.now() > end) throw new Error(`timed out: ${typeof what === "function" ? what() : what}`);
     await new Promise((r) => setTimeout(r, 10));
   }
 };
@@ -33,6 +35,7 @@ export function repo(files = { "a.txt": "a\n" }) {
   sh(dir, "init", "-q", "-b", "main");
   sh(dir, "config", "user.name", "t");
   sh(dir, "config", "user.email", "t@t");
+  sh(dir, "config", "core.autocrlf", "false");
   for (const [f, t] of Object.entries(files)) write(dir, f, t);
   sh(dir, "add", "-A");
   sh(dir, "commit", "-q", "-m", "base");
@@ -55,7 +58,7 @@ export function setup(work, config = {}, home = path.join(root, `home${++seq}`))
       return { childId, result, dispose: async () => stop() };
     },
     async run({ command, cwd }) {
-      const r = spawnSync(command, { cwd, shell: true, encoding: "utf8" });
+      const r = spawnSync(command, { cwd, shell, encoding: "utf8" });
       return { ok: r.status === 0, code: r.status, output: r.stdout + r.stderr, timedOut: false };
     },
     steer: async (_m, childId, text) => void seen.steered.push({ childId, text }),
@@ -67,4 +70,4 @@ export function setup(work, config = {}, home = path.join(root, `home${++seq}`))
 }
 export const T = (id, extra = {}) => ({ id, title: `任务 ${id}`, brief: "把这件事情完整地做好，不要遗漏", acceptance: ["做好了"], review: false, ...extra });
 export const start = (engine, directory, tasks, extra = {}) => engine.start({ sessionId: "s1", directory, title: "测试", goal: "把测试跑通", tasks, ...extra });
-export const settled = (engine, m, ...status) => until(() => status.includes(m.status) && !engine.live.size, `mission ${status}, is ${m.status}: ${JSON.stringify(m.tasks.map((t) => [t.id, t.status, t.phase, t.problem?.text]))}`);
+export const settled = (engine, m, ...status) => until(() => status.includes(m.status) && !engine.live.size, () => `mission ${status}, is ${m.status}: ${JSON.stringify(m.tasks.map((t) => [t.id, t.status, t.phase, t.problem?.text]))}`);

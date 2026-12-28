@@ -142,7 +142,7 @@ npx -y @yiyi_zhang/laoshi@beta install --platform dsh --steward
 
 - 目录不是 git 仓库时，直接在目录里改，写任务逐个执行；没有隔离、评审和合并确认。
 - 工作开始于最近一次提交，未提交的改动执行者看不到；合并前要先提交或收起它们。
-- 检查命令在 dsh 沙箱里运行，只能写自己的 worktree。
+- 检查命令在 dsh 沙箱里运行，只能写自己的 worktree。命令按本机 dsh 的 shell 写，Windows 上默认是 PowerShell。
 - 交给 laoshi 后新开的对话在 dsh 侧栏里列在“未分组”下，从总览可以直接打开。
 - 每个改代码的任务至少用两个 agent（实现和评审），比单个对话更费 token。
 

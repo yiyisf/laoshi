@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULTS } from "./engine.mjs";
+import { samePath } from "./git.mjs";
 import { DEFAULT_ROLES, resolveRoles } from "./roles.mjs";
 
 const number = (group, label, hint, min, max) => ({ group, label, hint, type: "number", min, max });
@@ -127,7 +128,7 @@ export function createSettings({ file, config = {}, log = () => {} }) {
 /** What is known about a directory: the project registered for it, and the repository's own file. */
 export function projectOf(directory, projects) {
   const at = path.resolve(directory);
-  const [name, known] = Object.entries(projects).find(([, p]) => p.path === at) ?? [path.basename(at), null];
+  const [name, known] = Object.entries(projects).find(([, p]) => samePath(p.path, at)) ?? [path.basename(at), null];
   let own = {};
   try {
     own = JSON.parse(fs.readFileSync(path.join(at, ".steward.json"), "utf8"));

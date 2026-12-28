@@ -13,7 +13,7 @@ const taskSchema = {
     role: { type: "string", description: "交给谁，默认 builder" },
     depends_on: { type: "array", items: { type: "string" }, description: "要先完成的任务 id。只写真正需要对方结果的，其余会并行" },
     acceptance: { type: "array", items: { type: "string" }, description: "验收标准，逐条可以核对。会改文件的任务必填" },
-    checks: { type: "array", items: { type: "string" }, description: "完成后由程序运行的命令，退出码 0 才算过。只写项目里确实存在的命令" },
+    checks: { type: "array", items: { type: "string" }, description: "完成后由程序运行的命令，退出码 0 才算过。只写项目里确实存在的命令" + (process.platform === "win32" ? "，按这台机器的 shell（Windows 上默认是 PowerShell）的写法" : "") },
     review: { type: "boolean", description: "是否需要独立评审，默认需要。只有错字这类小改动才设为 false" },
   },
 };

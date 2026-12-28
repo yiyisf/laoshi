@@ -14,6 +14,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { samePath } from "./git.mjs";
 import { dependents, normalizeTasks, PlanError } from "./graph.mjs";
 import { checkFeedback, readVerdict, readWorkerReport, reviewerPrompt, reviewFeedback, workerPrompt } from "./prompts.mjs";
 
@@ -499,7 +500,7 @@ export class Engine {
         if (!t.dependsOn.every((d) => m.tasks.find((x) => x.id === d)?.status === "done")) continue;
         // Without git there is one shared directory: whoever writes has it alone.
         if (m.kind === "plain") {
-          const busy = [...this.store.missions.values()].flatMap((x) => (x.kind === "plain" && x.directory === m.directory ? x.tasks.filter((y) => y.status === "running") : []));
+          const busy = [...this.store.missions.values()].flatMap((x) => (x.kind === "plain" && samePath(x.directory, m.directory) ? x.tasks.filter((y) => y.status === "running") : []));
           if (busy.length && (t.writes || busy.some((y) => y.writes))) continue;
         }
         total++;

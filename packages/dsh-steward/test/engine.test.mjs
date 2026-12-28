@@ -8,8 +8,8 @@ import { fresh, root, sh, done, verdict, write, until, repo, setup, T, start, se
 test("independent tasks run in parallel, a dependent one sees their work, and nothing reaches the person's branch until delivery", async () => {
   const dir = repo();
   const { engine, seen } = setup(async ({ task, cwd }) => {
+    if (task !== "c") await until(() => seen.peak === 2, "a and b at work together");
     if (task === "c") assert.deepEqual([fs.existsSync(path.join(cwd, "a1")), fs.existsSync(path.join(cwd, "b1"))], [true, true]);
-    await new Promise((r) => setTimeout(r, 60));
     write(cwd, `${task}1`, task);
     return done(`${task} 的结果`);
   });
@@ -218,21 +218,21 @@ test("read-only tasks hand their full report to the steward and to later tasks, 
   assert.equal(sh(dir, "status", "--porcelain"), "");
 });
 
-test("installed dependencies are lent to a worktree and never committed or deleted", async () => {
-  const dir = repo({ ".gitignore": "node_modules/\n" });
+for (const [ignored, ignore] of [["as a directory", "node_modules/\n"], ["by name", "node_modules\n"], ["not at all", "other\n"]]) test(`installed dependencies, ignored ${ignored}, are lent to a worktree and never committed or deleted`, async () => {
+  const dir = repo({ ".gitignore": ignore });
   fs.mkdirSync(path.join(dir, "node_modules"));
   write(dir, "node_modules/dep", "dep");
   const { engine } = setup(({ cwd }) => (write(cwd, "x", fs.readFileSync(path.join(cwd, "node_modules/dep"), "utf8")), done()));
   const m = await start(engine, dir, [T("a", { checks: ["test -f node_modules/dep"] })], { checks: ["test -f node_modules/dep"] });
   await settled(engine, m, "ready");
   assert.equal(sh(dir, "ls-tree", "--name-only", m.branch), ".gitignore\nx");
-  await engine.deliver(m.id);
+  if (ignored !== "not at all") await engine.deliver(m.id); // unignored, they are uncommitted changes in the checkout
   assert.equal(fs.readFileSync(path.join(dir, "node_modules/dep"), "utf8"), "dep");
 });
 
 test("nothing a worker writes is executed by the program: hooks, or a .git pointing elsewhere", async () => {
   const dir = repo({ "a.txt": "a\n" });
-  const mark = fresh("pwned");
+  const mark = fresh("pwned").replaceAll("\\", "/"); // a shell reads it
   fs.mkdirSync(path.join(dir, ".husky"));
   for (const h of ["pre-commit", "post-merge", "post-checkout", "commit-msg"]) fs.writeFileSync(path.join(dir, ".husky", h), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   sh(dir, "add", "-A");
@@ -243,6 +243,7 @@ test("nothing a worker writes is executed by the program: hooks, or a .git point
   sh(evil, "config", "core.fsmonitor", `touch ${mark}; false`);
   const { engine } = setup(({ cwd }) => {
     for (const h of ["pre-commit", "post-merge", "post-checkout", "commit-msg"]) fs.writeFileSync(path.join(cwd, ".husky", h), `#!/bin/sh\ntouch ${mark}\n`, { mode: 0o755 });
+    fs.rmSync(path.join(cwd, ".git")); // hidden on Windows, where it cannot be overwritten in place
     fs.writeFileSync(path.join(cwd, ".git"), `gitdir: ${path.join(evil, ".git")}\n`);
     return done();
   });

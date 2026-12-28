@@ -4,6 +4,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { samePath } from "./git.mjs";
 
 const RUN = ["approve", "resume", "stop", "reply", "start"];
 const RECENT = 14 * 86_400_000;
@@ -115,7 +116,7 @@ export function createLaoshi({ dshHome, home, enabled, openChat, notify, log = (
       for (const h of open) {
         if (!h.key) {
           for (const r of items) {
-            if (taken.has(r.key) || ![r.root, r.repo].includes(h.directory) || r.updatedAt < h.at) continue;
+            if (taken.has(r.key) || ![r.root, r.repo].some((p) => samePath(p, h.directory)) || r.updatedAt < h.at) continue;
             const d = await call(["status", r.featureDir, "--repo", r.repo]).catch(() => null);
             if (d?.run?.originAgentId !== h.sessionId) continue;
             h.key = r.key;

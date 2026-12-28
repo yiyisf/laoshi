@@ -9,6 +9,12 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+/** Whether two paths name the same place; Windows does not tell upper from lower case, or / from \\. */
+export function samePath(a, b) {
+  const norm = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+  return Boolean(a && b) && norm(a) === norm(b);
+}
+
 export class GitError extends Error {
   constructor(args, code, output) {
     super(`git ${args.find((a) => !a.startsWith("-")) ?? ""} 失败（${code}）：${output.trim().slice(-600)}`);
@@ -54,7 +60,12 @@ export function createGit({ noHooksDir }) {
     const has = async (key) => (await raw(repo, ["config", key])).code === 0;
     return (await has("user.name")) && (await has("user.email")) ? [] : ["-c", "user.name=DSH Steward", "-c", "user.email=steward@localhost"];
   }
-  const excludes = (links) => links.map((l) => `:(exclude)${l}`);
+  /** Keeps lent links out of a commit. Ignored ones already are, and naming an ignored path makes `git add` fail. */
+  async function excludes(tree, links) {
+    const kept = [];
+    for (const l of links) if ((await raw(tree, ["check-ignore", "-q", "--", l])).code !== 0) kept.push(`:(exclude)${l}`);
+    return kept;
+  }
 
   const api = {
     /** null when dir is not in a git repository with at least one commit. */
@@ -93,7 +104,7 @@ export function createGit({ noHooksDir }) {
 
     /** Commit everything in the tree. Returns false when there was nothing to commit. */
     async commitAll(tree, repo, message, links = []) {
-      await git(tree, "add", "-A", "--", ".", ...excludes(links));
+      await git(tree, "add", "-A", "--", ".", ...(await excludes(tree, links)));
       const merging = fs.existsSync(path.join(tree.gitDir, "MERGE_HEAD"));
       if (!merging && (await raw(tree, ["diff", "--cached", "--quiet"])).code === 0) return false;
       const r = await raw(tree, [...(await identity(repo)), "commit", "-q", "--no-verify", "-m", message]);
