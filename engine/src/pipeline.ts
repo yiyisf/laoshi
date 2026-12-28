@@ -17,7 +17,8 @@ import {
 } from "./config.js";
 import { changedFiles, changedLineCount, changedSince, checkApplies, headCommit, logName, matchesPath, runCheck, tail } from "./gate.js";
 import { type AiExtensionStep, buildAiExtensionPrompt, type ExtensionHook, type ExtensionStep, type HumanExtensionStep, KIND_LABELS, type McpExtensionStep, readRecordFile, runScriptExtension, type ScriptExtensionStep, selectExtensions, whenHolds } from "./extensions.js";
-import { callPlatform, chatReceiptPath, describeRecords, noteRecord, readChatReceipt, type Receipt, recordKey, RECORDS_FILE, resendRecords, saveRecordsFile, writeContext } from "./stage-records.js";
+import { checkCriteria, type Finding, findingText, handoffFrom, needsDesignReview, openIssues, riskOf, verificationProblem } from "./lean.js";
+import { callPlatform, chatReceiptPath, describeRecords, noteRecord, readChatReceipt, type Receipt, recordKey, RECORDS_FILE, resendRecords, saveDocument, saveRecordsFile, writeContext } from "./stage-records.js";
 import { activeJoint, ensureJointRepos, loadProjectChecks, type StepTarget, syncJointDocs } from "./joint.js";
 import { playbookSection, promptSections, stepTitle } from "./playbooks.js";
 import {
@@ -45,7 +46,7 @@ import { dispatchNotifiers, type NotifierEventType, peopleOf, requirementLink } 
 import { requirementKey } from "./records.js";
 import { describeExternal, type IntegrationEvent, renderArgs, resolveCommand, type Runner, syncIntegration } from "./integrations.js";
 import { cardSlug, planAppendix, publishCard, readSource } from "./card.js";
-import { forProfile, PROJECT_KNOWLEDGE_FILES, principlesSection, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
+import { forProfile, PROJECT_KNOWLEDGE_FILES, principlesSection, PROJECT_DIR, projectAdditions, type PromptLocations, readToolPrompt } from "./prompts.js";
 import type { AgentRuntime, ManagedService, ServiceTarget, StepAgent, WaitOutcome } from "./runtime.js";
 import { type CheckOutcome, type GateRun, type JointRepo, type PhaseName, type PipelineState, type Recovery, type SecretScanRun, type RunPhases, type StepRecord, type StopKind, writeState } from "./state.js";
 import { type PanelStep, STEPS, type StepDef, type StepId, stepKey, validateResult, VERIFY_PHASE_STEPS } from "./steps.js";
@@ -314,6 +315,8 @@ interface StepExtras {
   gate?: boolean;
   /** Run in one of the joint repositories instead of this one. */
   target?: StepTarget;
+  /** The engine's own look at a valid result: what to ask the step's agent to correct, once; null when nothing. */
+  check?: (value: Record<string, unknown>) => string | null;
 }
 
 /** laoshi M2e: the platform's words for this run's messages (engine/src/words.ts). */
@@ -1058,6 +1061,17 @@ async function runStepOnce(
       throw new ResultInvalid(def.title, `提醒 ${record.followUps} 次后仍没有得到有效的结果文件：${validation.error}`);
     }
 
+    const problem = extras.check?.(validation.value) ?? null;
+    if (problem) {
+      record.followUps += 1;
+      save(ctx);
+      ctx.log(`${key} 的结果和流水线的核对不一致，请同一个 agent 补正：${problem.split("\n")[0].slice(0, 200)}`);
+      await agent.followUp(`流水线核对了本步骤的结果，请补正：\n\n${problem}\n\n补正文档并提交，再按"结果文件"一节的要求更新 ${resultAbs}，然后结束。`);
+      record.usage = (await waitForTurn(ctx, agent, def, agentTitle, deadline)) ?? record.usage ?? null;
+      const again = readResultFile(resultAbs, def);
+      if (again.ok) validation = again;
+    }
+
     if (extras.gate) {
       // The same agent fixes what its own change broke: it still has the context.
       const fix = async (text: string) => {
@@ -1263,7 +1277,7 @@ function describeService(s: ManagedService, logFile: string | null, w: PlatformW
 }
 
 /** Starts the services (fresh, with the current code) before a step that needs them. */
-async function serviceExtras(ctx: PipelineContext, id: StepId): Promise<{ contextLines: string[]; sections: string[] } | null> {
+async function serviceExtras(ctx: PipelineContext, id: StepId): Promise<{ contextLines: string[]; sections: string[]; services?: ManagedService[] } | null> {
   if (!SERVICE_STEPS.includes(id) || deployed(ctx)) return null;
   const names = await serviceNames(ctx);
   const target = serviceTarget(ctx);
@@ -1291,7 +1305,7 @@ async function serviceExtras(ctx: PipelineContext, id: StepId): Promise<{ contex
     return describeService(s, logFile, words(ctx));
   });
   ctx.log(lines.join("；"));
-  return { contextLines: lines, sections };
+  return { contextLines: lines, sections, services };
 }
 
 /** Joint requirement: the other repositories' platform services, started with their current code too. */
@@ -2604,7 +2618,8 @@ async function developPhase(ctx: PipelineContext): Promise<Record<string, unknow
   await runExtensionsAfter(ctx, "design");
 
   let designRounds = 0;
-  for (let r = 1; r <= rounds.designReview; r++) {
+  const unreviewed = skipDesignReview(ctx);
+  for (let r = 1; r <= rounds.designReview && !unreviewed; r++) {
     const review = await runReview(ctx, "design_review", r, rounds.designReview);
     designRounds = r;
     if (review.verdict === "approved") break;
@@ -2622,7 +2637,7 @@ async function developPhase(ctx: PipelineContext): Promise<Record<string, unknow
   await milestone(
     ctx,
     "design-settled",
-    `技术方案已经确定（审核 ${designRounds} 轮），开始写代码${slices.length > 0 ? `，分 ${slices.length} 个切片逐个完成` : ""}。写代码和代码检查通常是整个过程中最耗时的部分。`,
+    `技术方案已经确定（${unreviewed ? "低风险小改动，方案在代码评审时一并检查" : `审核 ${designRounds} 轮`}），开始写代码${slices.length > 0 ? `，分 ${slices.length} 个切片逐个完成` : ""}。写代码和代码检查通常是整个过程中最耗时的部分。`,
   );
 
   if (joint.length > 0) {
@@ -2653,7 +2668,7 @@ async function developPhase(ctx: PipelineContext): Promise<Record<string, unknow
 
   const reviewLoop = async (target?: StepTarget) => {
     for (let r = 1; r <= rounds.codeReview; r++) {
-      const lines = [...gateLines(ctx, target), ...(target ? [] : [...secretLines(ctx), ...scopeLines(ctx)]), ...acceptanceLines(ctx, target)];
+      const lines = [...gateLines(ctx, target), ...(target ? [] : [...secretLines(ctx), ...scopeLines(ctx)]), ...acceptanceLines(ctx, target), ...(r === 1 && unreviewed ? [designUnreviewedLine(ctx)] : [])];
       const review = await runReview(ctx, "code_review", r, rounds.codeReview, lines, target);
       if (review.verdict === "pass") break;
       await runStep(ctx, "review_fix", r, rounds.codeReview, { gate: true, target });
@@ -2663,7 +2678,7 @@ async function developPhase(ctx: PipelineContext): Promise<Record<string, unknow
   await allOrFirstError([reviewLoop(), ...joint.map((t) => reviewLoop(t))]);
   await runExtensionsAfter(ctx, "code_review");
   await runExtensionsBefore(ctx, "handoff");
-  await runStep(ctx, "handoff", null, null, { contextLines: jointLines(ctx) });
+  if (!writeHandoff(ctx)) await runStep(ctx, "handoff", null, null, { contextLines: jointLines(ctx) });
   await runExtensionsAfter(ctx, "handoff");
   return design;
 }
@@ -2691,6 +2706,135 @@ function jointLines(ctx: PipelineContext): string[] {
   return lines;
 }
 
+// ---------------------------------------------------------------------------
+// ADR 0012: steps the engine does itself or leaves out, and its own look at the results.
+// ---------------------------------------------------------------------------
+
+/** The step has its own instructions here (the project's, or this machine's changed prompt): its agent has to follow them. */
+function customized(ctx: PipelineContext, id: StepId): boolean {
+  return fs.existsSync(path.join(ctx.repo, PROJECT_DIR, "steps", `${id}.md`)) || fs.existsSync(path.join(ctx.prompts.localPromptsDir, STEPS[id].promptFile));
+}
+
+function readDoc(ctx: PipelineContext, file: string): string {
+  try {
+    return fs.readFileSync(path.join(ctx.repo, ctx.featureDir, file), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/** A low-risk change of the quick profile goes on without a separate design review; decided once per attempt. */
+function skipDesignReview(ctx: PipelineContext): boolean {
+  if (ctx.state.results.design_review_skipped) return true;
+  const s = ctx.config.streamline;
+  if (!s.designReview || ctx.state.profile !== "quick" || ctx.state.results["design_review-r1"] || jointTargets(ctx).length > 0) return false;
+  if (panelApplies(ctx, "design_review", 1) || customized(ctx, "design_review")) return false;
+  const { files } = currentPlan(ctx);
+  const why = needsDesignReview(readDoc(ctx, "design.md"), files, s);
+  if (why) {
+    ctx.log(`方案要单独审核：${why}`);
+    return false;
+  }
+  ctx.state.results.design_review_skipped = { reason: `低风险小改动：方案只涉及 ${files.join("、")}，没有阻塞问题` };
+  save(ctx);
+  ctx.log(`不单独审核方案（${ctx.state.results.design_review_skipped.reason}），由代码评审一并检查`);
+  return true;
+}
+
+/** For the code review: it is the first independent look at the design too. */
+function designUnreviewedLine(ctx: PipelineContext): string {
+  const grown = riskOf(changedOutsideFeature(ctx) ?? [], ctx.config.streamline);
+  return `方案没有单独审核（${ctx.state.results.design_review_skipped?.reason}）：这次评审先判断方案本身能不能满足 spec 的每条 AC、有没有更稳妥的做法，有问题按同样的级别提出${grown ? `。注意：实际改动超出了方案的范围（${grown}），请按完整的方案审核来看` : ""}`;
+}
+
+/** The last code review and what its fix step changed without another review. */
+function lastCodeReview(ctx: PipelineContext): { rounds: number; verdict: string | null; unreviewed: Finding[]; suggestions: Finding[] } {
+  let rounds = 0;
+  while (ctx.state.results[`code_review-r${rounds + 1}`]) rounds += 1;
+  const last = ctx.state.results[`code_review-r${rounds}`];
+  const findings = Array.isArray(last?.findings) ? (last.findings as Finding[]).filter((f) => typeof f === "object" && f !== null) : [];
+  const must = (f: Finding) => f.severity === "阻塞" || f.severity === "重要";
+  return { rounds, verdict: (last?.verdict as string | undefined) ?? null, unreviewed: last?.verdict === "changes_required" ? findings.filter(must) : [], suggestions: findings.filter((f) => !must(f)) };
+}
+
+/** For the verification: fixes of the last review round that no reviewer looked at again. */
+function unreviewedFixLines(ctx: PipelineContext): string[] {
+  const { rounds, unreviewed } = lastCodeReview(ctx);
+  return unreviewed.length > 0 ? [`最后一轮代码评审（第 ${rounds} 轮）的这些意见修复后没有再评审，请逐条实际验证是否真的解决、有没有带来新问题：${unreviewed.map(findingText).join("；")}`] : [];
+}
+
+/** Testing follows right away: the note is put together from what the steps wrote down. False when an agent has to write it. */
+function writeHandoff(ctx: PipelineContext): boolean {
+  if (ctx.state.results.handoff) return true;
+  if (!ctx.config.streamline.handoff || runPhases(ctx.state).mode !== "continuous" || ctx.state.incremental || jointTargets(ctx).length > 0 || customized(ctx, "handoff")) return false;
+  const text = handoffFrom({
+    title: specTitle(ctx),
+    branch: ctx.state.branch,
+    base: codeBaseCommit(ctx),
+    head: headCommit(ctx.repo),
+    design: readDoc(ctx, "design.md"),
+    implementation: readDoc(ctx, "implementation.md"),
+    checks: [...gateLines(ctx), ...acceptanceLines(ctx)],
+    review: lastCodeReview(ctx),
+    hasVerifyGuide: fs.existsSync(path.join(ctx.repo, PROJECT_DIR, "verify.md")),
+  });
+  if (!text) return false;
+  saveDocument(ctx.repo, ctx.featureDir, "handoff.md", text, "提测说明", ctx.log);
+  ctx.state.results.handoff = { status: "done", by: "engine" };
+  save(ctx);
+  ctx.log("提测说明由流水线根据方案、实现记录和评审结果整理，马上开始验证");
+  return true;
+}
+
+/** The platform started every service with this code and each passed its health check: that is what the step would find out. */
+async function servicesHealthy(ctx: PipelineContext): Promise<boolean> {
+  if (ctx.state.results.service_start) return true;
+  if (!ctx.config.streamline.serviceStart || jointTargets(ctx).length > 0 || customized(ctx, "service_start")) return false;
+  const services = (await serviceExtras(ctx, "service_start"))?.services ?? [];
+  if (services.length === 0 || !services.every((s) => s.running && s.health === "healthy")) return false;
+  const lines = services.map((s) => `- ${describeService(s, null, words(ctx))}`);
+  saveDocument(
+    ctx.repo,
+    ctx.featureDir,
+    "service-start.md",
+    ["# 服务启动验证", "", "由流水线记录：服务已带着这次的代码启动，健康检查通过。", "", "## 启动命令", "", `由流水线通过 ${words(ctx).servicesBy} 启动，定义见 ${words(ctx).servicesFile}。`, "", "## 访问地址", "", ...lines, "", "## 停止方法", "", `由流水线通过 ${words(ctx).servicesBy} 管理。`, ""].join("\n"),
+    "服务启动验证",
+    ctx.log,
+  );
+  ctx.state.results.service_start = { started: true, by: "engine" };
+  save(ctx);
+  ctx.log("服务已正常启动并通过健康检查，不再单独做服务启动验证");
+  return true;
+}
+
+function criteriaOf(ctx: PipelineContext) {
+  return checkCriteria(readDoc(ctx, "spec.md"), readDoc(ctx, "verification.md"));
+}
+
+/** The report, held against the engine's own records: "completed" does not stand while something is open. */
+async function reportStep(ctx: PipelineContext, contextLines: string[], verified: boolean): Promise<Record<string, unknown>> {
+  const runs = [ctx.state.gate, ...jointTargets(ctx).map((t) => t.joint.gate)].map((g) => (g?.runs ?? []).filter((r) => r.attempt === ctx.state.attempt).at(-1));
+  const last = Object.entries(ctx.state.results).filter(([k]) => /^(verify|reverify-r\d+)$/.test(k)).sort(([a], [b]) => (Number(a.slice(10)) || 0) - (Number(b.slice(10)) || 0)).at(-1)?.[1];
+  const open = openIssues({
+    gateFailures: runs.flatMap((r) => (r && !r.passed ? r.newFailures : [])),
+    criteria: verified ? criteriaOf(ctx) : null,
+    verify: verified ? ((last?.result as string | undefined) ?? null) : null,
+  });
+  const found = open.join("；");
+  const report = await runStep(ctx, "report", null, null, {
+    contextLines: [...contextLines, ...(open.length > 0 ? [`流水线核对的未解决事项（结论不能是"已完成，可以验收"，逐项写进遗留问题）：${found}`] : [])],
+    check: (value) => (value.outcome === "completed" && open.length > 0 ? `结论写的是"已完成，可以验收"，但流水线的记录中还有：${found}。改为"已完成，有遗留问题"（或"未完成"），并在 report.md 中逐项说明` : null),
+  });
+  if (report.outcome === "completed" && open.length > 0) {
+    // Still "completed" after being asked: the records decide, and the report says so.
+    report.outcome = "completed_with_issues";
+    report.summary = `${report.summary}\n流水线核对后改为"有遗留问题"：${found}。`;
+    saveDocument(ctx.repo, ctx.featureDir, "report.md", `${readDoc(ctx, "report.md").trimEnd()}\n\n## 流水线核对\n\n结论以这里为准：已完成，有遗留问题。\n\n${open.map((o) => `- ${o}`).join("\n")}\n`, "报告核对", ctx.log);
+    save(ctx);
+  }
+  return report;
+}
+
 /**
  * Verify phase: service start → verification → defects as configured.
  * Returns true when the defects go back to development (defects "handback").
@@ -2702,7 +2846,7 @@ async function verifyPhase(ctx: PipelineContext, design: Record<string, unknown>
   const serviceStart = phases.environment === "deployed" ? false : (ctx.config.phases.verify.serviceStart ?? settings.serviceStart);
 
   if (design.has_runnable_service === true && serviceStart) {
-    await runStep(ctx, "service_start");
+    if (!(await servicesHealthy(ctx))) await runStep(ctx, "service_start");
   } else if (design.has_runnable_service === true && phases.environment === "deployed") {
     ctx.log("在已部署的测试环境中验证，不在本地做服务启动验证。");
   } else if (design.has_runnable_service === true) {
@@ -2714,7 +2858,8 @@ async function verifyPhase(ctx: PipelineContext, design: Record<string, unknown>
   const joint = jointTargets(ctx);
   const jointContext = joint.length > 0 ? { contextLines: jointLines(ctx) } : {};
   await runExtensionsBefore(ctx, "verify");
-  const verification = await runStep(ctx, "verify", null, null, jointContext);
+  const check = (value: Record<string, unknown>) => verificationProblem(criteriaOf(ctx), value.result === "pass");
+  const verification = await runStep(ctx, "verify", null, null, { contextLines: [...(jointContext.contextLines ?? []), ...unreviewedFixLines(ctx)], check });
   if (verification.result !== "defects_found") {
     await runExtensionsAfter(ctx, "verify");
     return false;
@@ -2737,7 +2882,7 @@ async function verifyPhase(ctx: PipelineContext, design: Record<string, unknown>
     // Joint requirement: each defect is fixed in the repository it belongs to.
     const where = defectTargets(ctx, found);
     await allOrFirstError(where.map((t) => runStep(ctx, "defect_fix", r, rounds.defectFix, { gate: true, target: t ?? undefined, ...(t ? {} : jointContext) })));
-    const recheck = await runStep(ctx, "reverify", r, rounds.defectFix, jointContext);
+    const recheck = await runStep(ctx, "reverify", r, rounds.defectFix, { ...jointContext, check });
     if (recheck.result === "pass") break;
     found = recheck;
   }
@@ -2850,6 +2995,8 @@ function recordLines(ctx: PipelineContext): string[] {
 
 function reportLines(ctx: PipelineContext): string[] {
   const lines = [...usageLines(ctx), ...gateLines(ctx), ...secretLines(ctx), ...dangerLines(ctx), ...scopeLines(ctx), ...acceptanceLines(ctx), ...jointLines(ctx), ...externalLines(ctx), ...recordLines(ctx)];
+  const unreviewed = ctx.state.results.design_review_skipped;
+  if (unreviewed) lines.push(`方案审核：没有单独执行（${unreviewed.reason}），由代码评审一并检查`);
   if (ctx.config.checks.length === 0 && ctx.state.type !== "assessment") {
     lines.push("质量门：项目没有配置检查（checks），流水线没有自己运行检查，以各步骤记录的检查结果为准");
   }
@@ -2885,9 +3032,7 @@ async function flow(ctx: PipelineContext): Promise<Record<string, unknown>> {
       if (phases.mode === "develop-only") {
         await stopManagedServices(ctx);
         await runExtensionsBefore(ctx, "report");
-        const report = await runStep(ctx, "report", null, null, {
-          contextLines: [...reportLines(ctx), "只做研发：本次不做测试验证，完成报告按本步骤说明中“只做研发时”一节写成研发报告"],
-        });
+        const report = await reportStep(ctx, [...reportLines(ctx), "只做研发：本次不做测试验证，完成报告按本步骤说明中“只做研发时”一节写成研发报告"], false);
         await runExtensionsAfter(ctx, "report");
         return report;
       }
@@ -2908,7 +3053,7 @@ async function flow(ctx: PipelineContext): Promise<Record<string, unknown>> {
   }
   await stopManagedServices(ctx);
   await runExtensionsBefore(ctx, "report");
-  const report = await runStep(ctx, "report", null, null, { contextLines: reportLines(ctx) });
+  const report = await reportStep(ctx, reportLines(ctx), true);
   await runExtensionsAfter(ctx, "report");
   return report;
 }

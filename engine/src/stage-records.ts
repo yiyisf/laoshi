@@ -114,6 +114,7 @@ export function stageContext(input: { repo: string; featureDir: string; state: P
     code: { branch: state.branch, baseCommit: state.codeBase?.commit ?? null, commit: headCommit(repo), remote: codebaseOf(source).remote },
     results: {
       designReview: review ? { verdict: review.result.verdict ?? null, rounds: review.rounds } : null,
+      designReviewSkipped: state.results.design_review_skipped?.reason ?? null,
       codeReview: code ? { verdict: code.result.verdict ?? null, rounds: code.rounds, findings: findings.length } : null,
       qualityGate: gate ? { passed: gate.passed, newFailures: gate.newFailures, checks: gate.checks.map((c) => ({ name: c.name, result: c.result })) } : null,
       verify: verified ? { result: verified.result.result ?? null, rounds: lastOf(state.results, "reverify")?.rounds ?? 0 } : null,
@@ -349,17 +350,22 @@ export function recordsMarkdown(records: StageRecord[]): string {
   ].join("\n");
 }
 
-/** Writes and commits stage-records.md, that file only. Never throws: the state file has the records. */
+/** Writes and commits stage-records.md. Never throws: the state file has the records. */
 export function saveRecordsFile(repo: string, featureDir: string, records: StageRecord[], log: (m: string) => void): void {
+  saveDocument(repo, featureDir, RECORDS_FILE, recordsMarkdown(records), "阶段登记", log);
+}
+
+/** Writes a document of the requirement and commits it, that file only. Never throws. */
+export function saveDocument(repo: string, featureDir: string, file: string, text: string, what: string, log: (m: string) => void): void {
   try {
-    const rel = `${featureDir.split(path.sep).join("/")}/${RECORDS_FILE}`;
-    fs.writeFileSync(path.join(repo, featureDir, RECORDS_FILE), recordsMarkdown(records));
+    const rel = `${featureDir.split(path.sep).join("/")}/${file}`;
+    fs.writeFileSync(path.join(repo, featureDir, file), text);
     if (headCommit(repo) === null) return; // not a git repository, or no commit yet
     execFileSync("git", ["add", "--", rel], { cwd: repo, stdio: "pipe" });
     if (execFileSync("git", ["status", "--porcelain", "--", rel], { cwd: repo, encoding: "utf8" }).trim() === "") return;
-    execFileSync("git", ["commit", "-q", "-m", `docs(${path.basename(featureDir)}): 阶段登记`, "--", rel], { cwd: repo, stdio: "pipe" });
+    execFileSync("git", ["commit", "-q", "-m", `docs(${path.basename(featureDir)}): ${what}`, "--", rel], { cwd: repo, stdio: "pipe" });
   } catch (error) {
-    log(`阶段登记没有写进 ${RECORDS_FILE}：${(error as Error).message.split("\n")[0]}`);
+    log(`${what}没有写进或提交 ${file}：${(error as Error).message.split("\n")[0]}`);
   }
 }
 

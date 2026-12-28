@@ -36,7 +36,7 @@
 | `requirement` | `key`、`name`、`title`、`type`、`profile`、`specVersion`、`attempt`、`featureDir`、`repo`、`project` |
 | `user` | 发起人 |
 | `code` | `branch`、`baseCommit`、`commit`、`remote` |
-| `results` | `designReview`、`codeReview`、`qualityGate`、`verify`、`report`：各步骤的结论，还没有做到时为 null |
+| `results` | `designReview`、`designReviewSkipped`（没有单独审核方案的原因）、`codeReview`、`qualityGate`、`verify`、`report`：各步骤的结论，还没有做到时为 null |
 | `documents` | 已有文档的绝对路径：`alignment`、`spec`、`design`、`designReview`、`implementation`、`codeReview`、`handoff`、`verification`、`report` |
 | `cards` | 外部系统中的卡片：`<集成名称>.id`、`.url` |
 | `records` | 前面阶段的登记：`<扩展 id>.id`、`.url` |
