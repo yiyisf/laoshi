@@ -23,12 +23,12 @@ laoshi 由三部分组成：对话中的 **skill**（`/laoshi` 等入口和方�
 | 步骤 | 执行者 | 产物 | 什么时候执行 |
 | --- | --- | --- | --- |
 | 方案设计 | builder | `design.md` | 总是；开启方案提案时先由几个 agent 各提一份 |
-| 方案审核 ⇄ 修订 | reviewer ⇄ builder | `design-review.md` | 标准档最多 2 轮；发现只有需求方能回答的问题时暂停并发回对话 |
+| 方案审核 ⇄ 修订 | reviewer ⇄ builder | `design-review.md` | 标准档最多 2 轮；快速档的低风险小改动由代码评审一并检查；发现只有需求方能回答的问题时暂停并发回对话 |
 | 方案确认 | 你 | `preview.md`、`prototype/` | 标准档的界面改动：写代码之前请你确认"做完后会看到什么" |
 | 代码实现 | builder | 代码、`implementation.md` | 适合时用 TDD；标准档方案分了几片就逐片实现，每片一个新的 agent |
 | 代码评审 ⇄ 修复 | reviewer ⇄ builder | `code-review.md` | 标准档最多 3 轮；第一轮由规格评审和规范评审并行，再汇总（开启评审小组时由小组成员并行） |
-| 提测说明 | builder | `handoff.md` | 总是；研发阶段的最后一步 |
-| 服务启动 | builder | `service-start.md` | 项目有常驻服务、档位开启时 |
+| 提测说明 | 程序或 builder | `handoff.md` | 总是；研发阶段的最后一步。连续执行时由程序整理 |
+| 服务启动 | builder | `service-start.md` | 项目有常驻服务、档位开启时；服务已通过健康检查的不再单独验证 |
 | 功能验证 | reviewer | `verification.md` | 总是（只做研发时除外）；按验收标准逐条给出证据 |
 | 缺陷修复 ⇄ 复验 | builder ⇄ reviewer | `verification.md` | 发现缺陷时，最多 3 轮 |
 | 完成报告 | builder | `report.md` | 只要没有暂停或中断就执行 |

@@ -48,6 +48,7 @@
 | `humanCheck` | object \| null | 可选，0.4.1 起。流程扩展中的人工确认节点（`kind: "human"`）：`id`、`title`、`attempt`、`status`（`waiting` / `approved`）、`at`，可选 `who`、`instructions`。等待时 `status` 为 `waiting_for_approval`、`stopKind` 为 `approval`；`--approve` 先回答它（不改 `approval`），通过后清空 |
 | `external` | object \| null | 可选，1.9.0 起。外部系统中的卡片，按集成名称：`id`（卡片编号）、`url`、`status`（最近设置的状态）、`syncedAt`、`pending`（没有成功、等待补发的调用：`action` 为 `create` / `status`、`event`、`status`、`at`、`attempts`、`error`）。见 ADR 0028 |
 | `records` | array \| null | 可选，0.5.0 起。各阶段在公司平台上的登记，见 [stage-record.md](stage-record.md) |
+| `results` 中的特殊项 | object | 可选，0.5.0 起。`design_review_skipped`：`{ reason }`，没有单独审核方案的原因；`handoff`、`service_start` 带 `by: "engine"` 时由引擎完成，没有对应的步骤记录 |
 | `pushed` | array \| null | 可选，1.10 起。从卡片开始、配置了 `push` 的需求推送过的分支，每个仓库一条（主仓库在前）：`repo`、`remote`、`branch`、`at`、`error`（成功时为 null；1.14 起，发现疑似密钥时不推送，`error` 写明原因）。见 ADR 0029 |
 | `gate` | object \| null | 可选，1.8.0 起。质量门：`baseline`（`attempt`、`commit`、`at`、`results`：每项检查改动前 `pass` / `fail`），`runs`（每次运行：`key` 步骤键、`attempt`、`at`、`checks`（`name`、`result`：`pass` / `fail` / `skipped`、`failedBefore`）、`newFailures`、`fixRounds`、`passed`）。各次运行的完整输出在 `.pipeline/checks/<步骤键>/` |
 
