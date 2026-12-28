@@ -2,6 +2,11 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
+## 未发布
+
+- **修复：禁止 PowerShell 的 Windows 上，总管的任务卡在检查这一步**（提示 `no sandbox backend is usable` 和 `powershell.exe`）。检查命令现在由 `cmd.exe` 执行，仍在 dsh 的沙箱里。
+- 检查命令被 dsh 的 Windows 沙箱拦住时（多数前端测试框架、Git Bash），任务会停下并说明怎么处理，不再当成代码没通过而反复返工。
+
 ## 0.5.0-beta.4 - 2026-12-28
 
 测试版（npm `beta` 标签，GitHub Pre-release）：dsh 上更省资源，各阶段可以登记到公司平台，流程更精简。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。

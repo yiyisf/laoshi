@@ -7,6 +7,7 @@ import path from "node:path";
 import { Engine } from "./lib/engine.mjs";
 import { createGit } from "./lib/git.mjs";
 import { createApi } from "./lib/api.mjs";
+import { runCheck } from "./lib/checks.mjs";
 import { createLaoshi } from "./lib/laoshi.mjs";
 import { search } from "./lib/recap.mjs";
 import { createSettings, projectOf } from "./lib/settings.mjs";
@@ -101,20 +102,18 @@ export function apply(ctx, config = {}) {
       }
     },
 
-    /** A check runs in dsh's shell, in its sandbox: commands come from a model, and run a worker's code. */
+    /** A check runs in dsh's sandbox (lib/checks.mjs): commands come from a model, and run a worker's code. */
     async run({ mission, command, cwd, signal, timeoutMs }) {
       const policy = ctx.get("sandboxPolicy");
       let sandboxPolicy;
       if (policy) {
-        const session = ctx.agents.get(mission.sessionId)?.session;
+        // The chat's own mode, also when dsh has not loaded the chat since it started.
+        const session = (await agentOf(mission.sessionId).catch(() => null))?.session;
         const { mode } = policy.resolve(session ? { session } : {});
         // A read-only chat still gets its checks: they write build output, inside the worktree only.
         sandboxPolicy = { mode: mode === "read-only" ? "workspace-write" : mode, workspaceRoot: cwd };
       }
-      const spec = ctx.shell.resolve({ command, workdir: cwd, timeoutMs, signal, ...(sandboxPolicy ? { sandboxPolicy } : {}) });
-      const r = await (await ctx.shell.execute(spec)).result();
-      const output = [r.stdout?.text, r.stderr?.text].filter((s) => s?.trim()).join("\n");
-      return { ok: r.exitCode === 0 && !r.timedOut && !r.aborted, code: r.exitCode, timedOut: r.timedOut, output };
+      return runCheck(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy });
     },
 
     async steer(mission, childId, text) {
