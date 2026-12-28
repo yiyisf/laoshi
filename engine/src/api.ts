@@ -32,7 +32,7 @@ import { defaultConfigPath, KIT_ROOT, kitHome, kitVersion } from "./locations.js
 import { configView } from "./config-view.js";
 import { pruneIndex, readIndex, registerRequirement, requirementKey } from "./records.js";
 import { listWorktreeRecords } from "./worktree.js";
-import { readHumanReview } from "./code-review.js";
+import { movedSince, readHumanReview } from "./code-review.js";
 import { engineAlive, readState, statePath, type PipelineState, type StepRecord } from "./state.js";
 import { notStartedNotice } from "./messages.js";
 import { scanOutcomes } from "./outcomes.js";
@@ -496,7 +496,7 @@ function humanReviewOf(repo: string, featureDir: string) {
   const r = readHumanReview(path.join(repo, featureDir));
   if (!r) return null;
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8", windowsHide: true }).stdout?.trim() || null;
-  return { status: r.status, reviewer: r.reviewer, at: r.at, reviewers: r.reviewers, items: r.items.length, stale: r.status === "approved" && !!head && r.head !== head, consumedAttempt: r.consumedAttempt };
+  return { status: r.status, reviewer: r.reviewer, at: r.at, reviewers: r.reviewers, items: r.items.length, stale: r.status === "approved" && movedSince(repo, featureDir, r.head, head), consumedAttempt: r.consumedAttempt };
 }
 
 function estimateOf(state: PipelineState | null) {

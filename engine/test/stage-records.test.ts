@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { apiFile, apiStatus } from "../src/api.js";
+import { movedSince } from "../src/code-review.js";
 import { chatNext, chatNextText } from "../src/chat.js";
 import { DEFAULT_CONFIG, loadConfig } from "../src/config.js";
 import { configView } from "../src/config-view.js";
@@ -256,6 +257,14 @@ test("流水线：平台不可用时按 later 继续、用阶段结束时的内�
   assert.equal(s.records[0].status, "recorded");
   assert.equal(s.results["ext:dev"].ok, true);
   assert.match(sync.stdout, /已登记，编号 GX-/);
+  // The late record is a commit of its own; an approved code review stays valid, other commits still end it.
+  const head = () => t.git("rev-parse", "HEAD").trim();
+  assert.equal(movedSince(t.repo, FEATURE, t.git("rev-parse", "HEAD~1").trim(), head()), false);
+  t.git("commit", "-q", "--allow-empty", "-m", "x");
+  fs.writeFileSync(path.join(t.repo, "a.ts"), "1");
+  t.git("add", "a.ts");
+  t.git("commit", "-qm", "code");
+  assert.equal(movedSince(t.repo, FEATURE, t.git("rev-parse", "HEAD~1").trim(), head()), true);
 });
 
 test("流水线：登记失败默认停下；继续时重新登记，不会跳过；已登记的不重复", () => {
