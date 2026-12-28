@@ -22,6 +22,20 @@ const SHELL_TOOLS = new Set(["bash", "pwsh"]);
 const SEARCH_TOOLS = new Set(["grep", "glob"]);
 const LAOSHI_WEB_PREFIX = "/laoshi";
 
+const textOf = (e) => (e.data.message?.content ?? []).filter((p) => p.type === "text").map((p) => p.text).join("");
+
+/** A tool call event in the engine's terms. */
+function toolCallOf(e) {
+  let args = {};
+  try {
+    args = JSON.parse(e.data.arguments ?? "{}") ?? {};
+  } catch {}
+  const tool = String(e.data.name ?? "");
+  const kind = SHELL_TOOLS.has(tool) ? "shell" : SEARCH_TOOLS.has(tool) ? "search" : tool;
+  const text = kind === "shell" ? args.command : kind === "search" ? (args.pattern ?? args.query) : (args.command ?? "");
+  return { callId: String(e.data.callId), kind, text: String(text ?? ""), startedAt: new Date(e.time).toISOString() };
+}
+
 const escapeHtmlText = (text) =>
   String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -54,6 +68,61 @@ export function apply(ctx, config = {}) {
   const pending = new Map();
   let approvalCount = 0;
 
+  // ---- what happens in the sessions, pushed by dsh instead of asked for again and again
+  /** Those waiting for a session to change (the `wait` method), by session. */
+  const waiters = new Map();
+  const changed = (sessionId) => {
+    const list = waiters.get(sessionId);
+    if (!list) return;
+    waiters.delete(sessionId);
+    for (const wake of list) wake();
+  };
+  for (const event of ["agent/status", "agent/disposed", "agent/inbox/claimed", "agent/inbox/discarded"]) {
+    ctx.on(event, (payload) => {
+      if (waiters.size) changed(payload?.agent?.id);
+    });
+  }
+  /** The tool calls and the last words of laoshi's step agents, by session; `seeded` once the history was read. */
+  const activity = new Map();
+  const ACTIVITY_SESSIONS = 100;
+  const ACTIVITY_CALLS = 2000;
+  function activityOf(sessionId) {
+    let a = activity.get(sessionId);
+    if (!a) {
+      a = { calls: new Map(), done: new Set(), text: null, seeded: false };
+      activity.set(sessionId, a);
+      // The oldest goes; should it be asked for again, its history is read again.
+      if (activity.size > ACTIVITY_SESSIONS) activity.delete(activity.keys().next().value);
+    }
+    return a;
+  }
+  function record(a, e) {
+    if (e.type === "tool/call") a.calls.set(String(e.data.callId), toolCallOf(e));
+    else if (e.type === "tool/result") a.done.add(String(e.data.message?.toolCallId));
+    else if (e.type === "assistant/message") a.text = textOf(e);
+    if (a.calls.size > ACTIVITY_CALLS) {
+      const oldest = a.calls.keys().next().value;
+      a.calls.delete(oldest);
+      a.done.delete(oldest);
+    }
+  }
+  ctx.on("session/event", (session, event) => {
+    if (session?.id in children) record(activityOf(session.id), event);
+  });
+  /** A step agent's activity, its history read at most once (what happened before this plugin listened). */
+  async function activityWithHistory(sessionId) {
+    const a = activityOf(sessionId);
+    if (a.seeded) return a;
+    const past = { calls: new Map(), done: a.done, text: null };
+    for (const e of await events(sessionId)) record(past, e);
+    // What was heard live, also during the read, is newer.
+    for (const [id, c] of a.calls) past.calls.set(id, c);
+    a.calls = past.calls;
+    a.text ??= past.text;
+    a.seeded = true;
+    return a;
+  }
+
   ctx.on(
     "approval/request",
     async (req, next) => {
@@ -68,6 +137,7 @@ export function apply(ctx, config = {}) {
       const list = pending.get(sessionId) ?? [];
       list.push({ id, title });
       pending.set(sessionId, list);
+      changed(sessionId);
       log({ approval: "asked", sessionId, title });
       try {
         return await next();
@@ -75,6 +145,7 @@ export function apply(ctx, config = {}) {
         const rest = (pending.get(sessionId) ?? []).filter((p) => p.id !== id);
         if (rest.length) pending.set(sessionId, rest);
         else pending.delete(sessionId);
+        changed(sessionId);
       }
     },
     { prepend: true }, // the Web gateway's answerer forwards to the browser and does not call next()
@@ -85,9 +156,51 @@ export function apply(ctx, config = {}) {
       ? { kind: "subagent", parentSessionId: children[sessionId], childSessionId: sessionId, mode: "continuable" }
       : { kind: "session", sessionId };
 
+  /**
+   * One session: does it exist, is it working, what waits in its inbox. A loaded session is asked
+   * directly; only one dsh has not loaded is looked up in the list of all sessions, which costs
+   * more the more sessions there are.
+   */
   async function summary(sessionId) {
+    const agent = ctx.agents.get(sessionId);
+    if (agent?.session?.header && typeof agent.status === "string") {
+      const { header } = agent.session;
+      return {
+        cwd: header.cwd ?? null,
+        parentSessionId: header.parentSession ?? null,
+        running: agent.status === "running",
+        queued: (agent.inbox?.nextTurn?.length ?? 0) + (agent.inbox?.nextStep?.length ?? 0),
+        usage: async () => (await sessions.projections({ sessionId }, timeout()))?.values?.tokenUsage ?? null,
+      };
+    }
     const { items } = await sessions.list({}, timeout());
-    return items.find((i) => i.sessionId === sessionId) ?? null;
+    const s = items.find((i) => i.sessionId === sessionId);
+    if (!s) return null;
+    const values = s.projections?.values ?? {};
+    const inbox = values.inbox ?? {};
+    return {
+      cwd: s.cwd ?? null,
+      parentSessionId: s.parentSessionId ?? null,
+      running: Boolean(s.running),
+      queued: (inbox["next-turn"]?.length ?? 0) + (inbox["next-step"]?.length ?? 0),
+      usage: async () => values.tokenUsage ?? null,
+    };
+  }
+
+  /** Is the session working, waiting for an approval; how much it has used, once it is not working (or `usage`). */
+  async function statusOf(sessionId, { usage = false } = {}) {
+    const s = await summary(sessionId);
+    if (!s) return { exists: false };
+    const activation = activations.get(sessionId);
+    const firstTurn = activation && activation.settled === null;
+    const running = s.running || s.queued > 0 || Boolean(firstTurn);
+    return {
+      exists: true,
+      running,
+      pendingPermissions: pending.get(sessionId) ?? [],
+      usage: usage || !running ? await s.usage().catch(() => null) : null,
+      error: activation?.settled && !activation.settled.ok ? activation.settled.error : null,
+    };
   }
 
   const modernSubagents = typeof ctx.subagents.interrupt === "function" || typeof ctx.subagents.interruptByUser === "function";
@@ -97,6 +210,13 @@ export function apply(ctx, config = {}) {
     const req = { address: address(sessionId), maxMessages: 1000 };
     const page = sessions.events ? await sessions.events(req, timeout()) : await sessions.page(req, timeout());
     return page.records.filter((r) => r.type === "event").map((r) => r.event);
+  }
+
+  async function lastMessage(sessionId) {
+    const heard = activity.get(sessionId)?.text;
+    if (heard !== undefined && heard !== null) return heard;
+    const last = (await events(sessionId)).filter((e) => e.type === "assistant/message").at(-1);
+    return last ? textOf(last) : null;
   }
 
   async function prompt(sessionId, text, mode = "queue") {
@@ -158,7 +278,7 @@ export function apply(ctx, config = {}) {
     /** The chat (or any session): does it exist, where does it work. */
     session: async ({ sessionId }) => {
       const s = await summary(sessionId);
-      return s ? { exists: true, cwd: s.cwd ?? null, running: s.running, parentSessionId: s.parentSessionId ?? null } : { exists: false };
+      return s ? { exists: true, cwd: s.cwd, running: s.running, parentSessionId: s.parentSessionId } : { exists: false };
     },
 
     /** A step agent as a child of the chat, labelled, working in cwd; its result goes to the engine only. */
@@ -192,9 +312,13 @@ export function apply(ctx, config = {}) {
       saveChildren();
       const entry = { settled: null };
       activations.set(childId, entry);
+      const settle = (outcome) => {
+        entry.settled = outcome;
+        changed(childId);
+      };
       activation.result.then(
-        (result) => (entry.settled = { ok: true, stopReason: result?.stopReason ?? null }),
-        (error) => (entry.settled = { ok: false, error: String(error?.message ?? error) }),
+        (result) => settle({ ok: true, stopReason: result?.stopReason ?? null }),
+        (error) => settle({ ok: false, error: String(error?.message ?? error) }),
       );
       log({ spawn: childId, parent, label, provider, cwd, model: agentOptions });
       return { childId };
@@ -211,55 +335,51 @@ export function apply(ctx, config = {}) {
     },
 
     /** Is the session working, waiting for an approval, how much has it used. */
-    status: async ({ sessionId }) => {
-      const s = await summary(sessionId);
-      if (!s) return { exists: false };
-      const values = s.projections?.values ?? {};
-      const inbox = values.inbox ?? {};
-      const queued = (inbox["next-turn"]?.length ?? 0) + (inbox["next-step"]?.length ?? 0);
-      const activation = activations.get(sessionId);
-      const firstTurn = activation && activation.settled === null;
-      return {
-        exists: true,
-        running: Boolean(s.running) || queued > 0 || Boolean(firstTurn),
-        pendingPermissions: pending.get(sessionId) ?? [],
-        usage: values.tokenUsage ?? null,
-        error: activation?.settled && !activation.settled.ok ? activation.settled.error : null,
-      };
+    status: ({ sessionId }) => statusOf(sessionId, { usage: true }),
+
+    /**
+     * The same, answered when it matters: as soon as the session stops working or needs an approval,
+     * at the latest after `timeoutMs` (`timedOut`; at most 50 seconds, so the caller's connection
+     * never sits longer than its own limit). With the last thing the agent said once it stopped.
+     */
+    wait: async ({ sessionId, timeoutMs }) => {
+      const until = Date.now() + Math.min(Math.max(Number(timeoutMs) || 0, 0), 50_000);
+      for (;;) {
+        if (disposed) throw new Error("dsh 正在退出");
+        let wake;
+        const change = new Promise((resolve) => (wake = resolve));
+        waiters.set(sessionId, [...(waiters.get(sessionId) ?? []), wake]); // before looking: nothing in between is missed
+        const left = until - Date.now();
+        // Looked at again now and then even without an event, should one ever not arrive; more often
+        // while dsh has not loaded the session, as it tells nothing about it then.
+        const timer = setTimeout(wake, Math.max(0, Math.min(left, ctx.agents.get(sessionId)?.session ? 15_000 : 500)));
+        try {
+          const s = await statusOf(sessionId);
+          if (!s.exists || s.pendingPermissions.length) return s;
+          if (!s.running) return { ...s, lastMessage: await lastMessage(sessionId).catch(() => null) };
+          if (left <= 0) return { ...s, timedOut: true };
+          await change;
+        } finally {
+          clearTimeout(timer);
+          const rest = (waiters.get(sessionId) ?? []).filter((w) => w !== wake);
+          if (rest.length) waiters.set(sessionId, rest);
+          else waiters.delete(sessionId);
+        }
+      }
     },
 
     /** The last thing the agent said. */
-    lastMessage: async ({ sessionId }) => {
-      const texts = (await events(sessionId))
-        .filter((e) => e.type === "assistant/message")
-        .map((e) => (e.data.message?.content ?? []).filter((p) => p.type === "text").map((p) => p.text).join(""));
-      return { text: texts.at(-1) ?? null };
-    },
+    lastMessage: async ({ sessionId }) => ({ text: await lastMessage(sessionId) }),
 
     /** The session's tool calls, in the engine's terms (shell / search / …). */
     toolCalls: async ({ sessionId }) => {
-      const evs = await events(sessionId);
-      const done = new Set(evs.filter((e) => e.type === "tool/result").map((e) => e.data.message?.toolCallId));
-      return {
-        calls: evs
-          .filter((e) => e.type === "tool/call")
-          .map((e) => {
-            let args = {};
-            try {
-              args = JSON.parse(e.data.arguments ?? "{}");
-            } catch {}
-            const tool = String(e.data.name ?? "");
-            const kind = SHELL_TOOLS.has(tool) ? "shell" : SEARCH_TOOLS.has(tool) ? "search" : tool;
-            const text = kind === "shell" ? args.command : kind === "search" ? (args.pattern ?? args.query) : (args.command ?? "");
-            return {
-              callId: String(e.data.callId),
-              kind,
-              text: String(text ?? ""),
-              status: done.has(e.data.callId) ? "completed" : "running",
-              startedAt: new Date(e.time).toISOString(),
-            };
-          }),
-      };
+      let a;
+      if (sessionId in children) a = await activityWithHistory(sessionId);
+      else {
+        a = { calls: new Map(), done: new Set(), text: null };
+        for (const e of await events(sessionId)) record(a, e);
+      }
+      return { calls: [...a.calls.values()].map((c) => ({ ...c, status: a.done.has(c.callId) ? "completed" : "running" })) };
     },
 
     /** A message into the session, after its current turn (never interrupting it). */
@@ -541,7 +661,10 @@ button { padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(128,128,1
   // ---- the local socket
   const token = crypto.randomBytes(32).toString("hex");
   const tokenOk = (given) => typeof given === "string" && given.length === token.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token));
+  const connections = new Set();
   const server = net.createServer((socket) => {
+    connections.add(socket);
+    socket.on("close", () => connections.delete(socket));
     let buffer = "";
     socket.setEncoding("utf8");
     socket.on("data", (chunk) => {
@@ -550,7 +673,7 @@ button { padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(128,128,1
       while ((nl = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, nl);
         buffer = buffer.slice(nl + 1);
-        handle(line).then((reply) => socket.write(JSON.stringify(reply) + "\n"));
+        handle(line).then((reply) => socket.destroyed || socket.write(JSON.stringify(reply) + "\n"));
       }
     });
     socket.on("error", () => {});
@@ -605,7 +728,9 @@ button { padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(128,128,1
         } catch {}
       }
     }
+    for (const sessionId of [...waiters.keys()]) changed(sessionId);
     server.close();
+    for (const socket of connections) socket.destroy(); // whoever waits learns at once that dsh stops
     fs.rmSync(paths.token, { force: true });
     fs.rmSync(paths.info, { force: true });
     if (process.platform !== "win32") fs.rmSync(paths.socket, { force: true });

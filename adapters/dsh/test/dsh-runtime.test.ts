@@ -101,7 +101,22 @@ function fakeHost(script: { runningPolls?: number } = {}) {
     const next = rest.length ? () => rest[0]({ agent: { id: agentId }, toolName: "bash" }, answer) : answer;
     return first({ agent: { id: agentId }, toolName: "bash", reason: "escalate to danger-full-access" }, next);
   };
-  return { ctx, calls, sessions, dispose, approve };
+  /** From here on a session is loaded: dsh has its agent, and tells about it with events. */
+  const load = (id: string) => {
+    const agent = { id, status: "running", inbox: { nextTurn: [], nextStep: [] }, session: { id, header: { cwd: "/repo" } } };
+    const get = ctx.agents.get;
+    ctx.agents.get = ((x: string) => (x === id ? agent : get(x))) as typeof get;
+    const emit = (event: string, ...args: unknown[]) => (listeners.get(event) ?? []).forEach((fn) => fn(...args));
+    return {
+      event: (type: string, data: unknown) => emit("session/event", agent.session, { type, time: 0, data }),
+      finish: () => {
+        agent.status = "idle";
+        resolveFirst({ stopReason: "completed" });
+        emit("agent/status", { agent, status: "idle" });
+      },
+    };
+  };
+  return { ctx, calls, sessions, dispose, approve, load };
 }
 
 async function started(config: { approvals?: "ask" | "allow"; board?: boolean; kitRoot?: string } = {}, script = {}) {
@@ -647,4 +662,70 @@ test("dsh client.js 声明 dsh.client，注册左侧菜单与主面板并转发�
 
 test("dsh 等待步骤（O-S2）：一开始每 pollMs 查一次，之后逐步拉长，最多 5 倍", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 10].map((n) => pollDelay(1000, n)), [1000, 1500, 2250, 3375, 5000, 5000, 5000]);
+});
+
+test("dsh 插件：等待由事件唤醒，不查全部会话；命令和最后一句话随事件记下，历史只读一次", async () => {
+  const { host, call } = await started();
+  try {
+    const counts = { list: 0, page: 0, methods: [] as string[] };
+    const { list, page } = host.ctx.sessionController;
+    host.ctx.sessionController.list = () => (counts.list++, list());
+    host.ctx.sessionController.page = () => (counts.page++, page());
+    Object.assign(host.ctx.sessionController, { projections: async () => ({ values: { tokenUsage: { uncachedInputTokens: 7, outputTokens: 1 } } }) });
+    const runtime = createRuntimeWithClient((method, params) => (counts.methods.push(method), call(method, params)), () => undefined);
+    const agent = await runtime.startAgent({ role: "builder", title: "实现", prompt: "写代码", cwd: "/repo", labels: {}, parentAgentId: "chat-1" });
+    const live = host.load(agent.id);
+    assert.equal((await agent.wait(50)).status, "timeout");
+
+    live.event("tool/call", { callId: "c3", name: "bash", arguments: JSON.stringify({ command: "npm run build" }) });
+    assert.deepEqual((await runtime.toolCalls!(agent.id))?.map((c) => [c.callId, c.status]), [["c1", "completed"], ["c2", "running"], ["c3", "running"]]);
+    live.event("tool/result", { message: { toolCallId: "c3" } });
+    live.event("assistant/message", { message: { content: [{ type: "text", text: "构建通过" }] } });
+    assert.equal((await runtime.toolCalls!(agent.id))?.at(-1)?.status, "completed");
+    assert.equal(counts.page, 1, "历史只读一次");
+
+    counts.methods.length = 0;
+    const began = Date.now();
+    setTimeout(() => live.finish(), 200);
+    const done = await agent.wait(10_000);
+    assert.deepEqual([done.status, done.lastMessage, done.usage?.inputTokens], ["idle", "构建通过", 7]);
+    assert.ok(Date.now() - began < 1_000, "结束后立刻知道");
+    assert.deepEqual([counts.methods, counts.list], [["wait"], 0]);
+  } finally {
+    host.dispose();
+  }
+});
+
+test("dsh 运行时：正在等待时出现审批请求，马上知道；dsh 退出时不会一直等", async () => {
+  const { host, call } = await started();
+  const runtime = createRuntimeWithClient(call, () => undefined);
+  const agent = await runtime.startAgent({ role: "builder", title: "实现", prompt: "写代码", cwd: "/repo", labels: {}, parentAgentId: "chat-1" });
+  host.load(agent.id);
+  let answer: (v: string) => void = () => {};
+  const waiting = agent.wait(10_000);
+  await new Promise((r) => setTimeout(r, 100));
+  const approval = host.approve(agent.id, () => new Promise<string>((r) => (answer = r)));
+  assert.equal((await waiting).status, "permission");
+  answer("denied");
+  await approval;
+  const again = agent.wait(10_000);
+  await new Promise((r) => setTimeout(r, 100));
+  host.dispose();
+  await assert.rejects(again, /正在退出|断开/);
+});
+
+test("dsh 运行时：dsh 里还是旧插件（没有 wait）时改用定时查询，只提示一次", async () => {
+  const { host, call } = await started();
+  try {
+    const said: string[] = [];
+    const old: typeof call = (method, params) => (method === "wait" ? Promise.reject(new Error("dsh 插件：unknown method wait")) : call(method, params));
+    const runtime = createRuntimeWithClient(old, (m) => said.push(m), 10);
+    const agent = await runtime.startAgent({ role: "builder", title: "实现", prompt: "写代码", cwd: "/repo", labels: {}, parentAgentId: "chat-1" });
+    const done = await agent.wait(5_000);
+    assert.deepEqual([done.status, done.lastMessage], ["idle", "完成"]);
+    await agent.wait(5_000);
+    assert.equal(said.length, 1);
+  } finally {
+    host.dispose();
+  }
 });

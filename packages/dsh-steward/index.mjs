@@ -401,6 +401,7 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => async () => {
     clearTimeout(start);
     timers.forEach(clearInterval);
+    laoshi.close();
     await engine.close();
   });
   log({ started: true, missions: store.missions.size });

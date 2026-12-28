@@ -1,13 +1,74 @@
 // Working together with laoshi, when its dsh plugin is installed. laoshi takes a requirement from
 // alignment to acceptance; the steward arranges engineering work. Neither depends on the other: all
 // that is used here is laoshi's published JSON contract (`laoshi api`, contracts/cli-json.md).
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { samePath } from "./git.mjs";
 
 const RUN = ["approve", "resume", "stop", "reply", "start"];
 const RECENT = 14 * 86_400_000;
+
+/**
+ * One `laoshi api serve` process for the commands that only read, so that asking every few seconds
+ * does not start node and load laoshi each time. It ends by itself after ten minutes without a
+ * question. `ask` answers null when it cannot serve this call: the caller runs the command itself.
+ */
+function createServer() {
+  let child = null;
+  let from = null;
+  let unsupported = null;
+  let count = 0;
+  const asked = new Map();
+  function start(req) {
+    const c = spawn(process.execPath, [req, "api", "serve"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    let buffer = "";
+    c.stdout.setEncoding("utf8").on("data", (chunk) => {
+      const lines = (buffer + chunk).split("\n");
+      buffer = lines.pop();
+      for (const line of lines) {
+        let reply;
+        try {
+          reply = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (reply.id === undefined && reply.error) unsupported = req; // a laoshi from before `api serve`
+        asked.get(reply.id)?.(reply);
+      }
+    });
+    const gone = () => {
+      if (child !== c) return;
+      child = null;
+      for (const answer of asked.values()) answer(null);
+    };
+    c.on("exit", gone).on("error", gone);
+    c.stdin.on("error", () => {});
+    for (const x of [c, c.stdin, c.stdout]) x.unref?.();
+    return c;
+  }
+  const stop = () => child?.stdin.end(); // it ends when its input does
+  return {
+    stop,
+    ask(req, args, cwd, timeout) {
+      if (unsupported === req) return Promise.resolve(null);
+      if (child && from !== req) stop(); // laoshi was updated: the new one answers from now on
+      if (!child || from !== req) child = start(req);
+      from = req;
+      const id = ++count;
+      return new Promise((resolve) => {
+        const answer = (reply) => {
+          clearTimeout(timer);
+          asked.delete(id);
+          resolve(reply?.error?.code === "not_served" ? null : reply);
+        };
+        const timer = setTimeout(answer, timeout, null);
+        asked.set(id, answer);
+        child.stdin.write(`${JSON.stringify({ id, args, cwd })}\n`);
+      });
+    },
+  };
+}
 
 export function createLaoshi({ dshHome, home, enabled, openChat, notify, log = () => {} }) {
   const file = path.join(home, "handoffs.json");
@@ -30,9 +91,15 @@ export function createLaoshi({ dshHome, home, enabled, openChat, notify, log = (
     }
   }
 
-  function call(args, { cwd, timeout = 30_000 } = {}) {
+  const server = createServer();
+  async function call(args, { cwd, timeout = 30_000 } = {}) {
     const kit = root();
-    if (!kit) return Promise.reject(new Error("没有找到 laoshi 的 dsh 插件"));
+    if (!kit) throw new Error("没有找到 laoshi 的 dsh 插件");
+    if (args[0] !== "run") {
+      const reply = await server.ask(path.join(kit, "bin", "req.mjs"), args, cwd, timeout);
+      if (reply?.error) throw new Error(reply.error.message);
+      if (reply) return reply.data;
+    }
     return new Promise((resolve, reject) => {
       execFile(process.execPath, [path.join(kit, "bin", "req.mjs"), "api", ...args], { cwd: cwd && fs.existsSync(cwd) ? cwd : undefined, timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
         const line = String(stdout).trim().split("\n").at(-1);
@@ -55,6 +122,8 @@ export function createLaoshi({ dshHome, home, enabled, openChat, notify, log = (
   });
 
   const api = {
+    /** Ends the process that answers questions about requirements. */
+    close: () => server.stop(),
     available: () => Boolean(root()),
     get handoffs() {
       return handoffs;

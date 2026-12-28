@@ -45,7 +45,7 @@ laoshi 引擎（外部的确定性进程，状态在 .pipeline/state.json）
 | --- | --- | --- | --- |
 | `verifyOrigin` | 用 `session/list` 找到 `DSH_SESSION_ID` 对应的会话，核对 `cwd` | platform | 部分（字段已确认） |
 | `startAgent` | 插件调用 `ctx.subagents.startActivation`：`parent` 为发起会话，`delivery: "caller"`，`label` 为步骤名，`cwd` 为仓库或 worktree，`agentPreset` / `agentOptions` 按角色选择（插件同时兼容 `0.2.2-alpha.2` 的嵌套 `request` 与 `0.2.2-rc.5+` 的扁平顶层参数）。没有插件时退回 `session/create`，创建顶层会话，不显示在对话下 | plugin | 是 |
-| `StepAgent.wait` | 轮询 `session/list` 中子会话的 `running`；"在等审批"由插件报告（见 §5）。之后可以换成订阅事件流 | platform + plugin | 是（轮询） |
+| `StepAgent.wait` | 插件的 `wait`：由 dsh 的事件（`agent/status`、`agent/inbox/*`、审批请求、子 agent 结束）唤醒，步骤停下或要审批时马上返回，最长 50 秒返回一次；没有事件时每 15 秒复查一次。插件是旧版本时退回定时查询 `status` | platform + plugin | 是 |
 | `StepAgent.followUp` | `subagents/prompt`，`delivery: "queue"`（旧版附带 `parentSessionId`、`mode: "continuable"`） | platform | 是 |
 | `StepAgent.archive` | `workspaces` 的 `archiveSession` | platform | 否 |
 | `attachAgent` | 按会话 ID 继续；host 会冷恢复已持久化的会话 | platform | 是（顶层会话和子会话都已验证，见摸底包自测 P12） |
@@ -58,7 +58,7 @@ laoshi 引擎（外部的确定性进程，状态在 .pipeline/state.json）
 | `scheduleNewAgent` | 插件为定时任务创建一个专用会话，再预约到它（使用 dsh 默认模型） | plugin | `0.2.2-rc.5` 实机已验证 |
 | `startSessionAgent` | `session/create`，再 `session/prompt` | platform | 是 |
 | `providerQuota` | 没有订阅额度；只能拿到每个会话的 `tokenUsage` | none | — |
-| `recentActivity` / `runningTool` / `toolCalls` | 优先通过 `sessions.events`（旧版回退 `session/page`）读取 `tool/call`、`tool/result` 事件 | platform | 事件已确认 |
+| `recentActivity` / `runningTool` / `toolCalls` | 插件订阅 `session/event`，把步骤 agent 的命令和最后一句话记在内存里；历史（`sessions.events`，旧版回退 `session/page`）只在第一次查询时读一次 | platform | 是 |
 | `capabilities` | 看是否挂载了 `browser-use` 等插件 | platform | 否 |
 | `providerStatus` | 模型目录与凭据状态 | platform | 否 |
 | 用量（`WaitOutcome.usage`） | `projections.tokenUsage` | platform | 是 |
@@ -142,4 +142,4 @@ M2b 起，`--worktree` 和服务改用 laoshi 的内置实现（[builtin-capabil
 - **按角色选择模型**：agent 的 `provider` 写成 `<dsh 的提供方>/<模型>`，插件在 `startActivation` 中通过 `agentOptions`（`0.2.2-alpha.2` 为 `request.agentOptions`，`0.2.2-rc.5+` 为顶层 `agentOptions`）传入 `provider`、`model`，以及来自 `thinkingOptionId` 的 `reasoningEffort`。dsh 的 spawn 后端支持这一项，子 agent 默认继承父 agent 的模型，这里可以覆盖。`dsh/chat-model` 表示用对话的模型。
 - **列出模型**：插件新增 `models` 操作（`ctx.llm.listProviders()` / `listModels()`）。`doctor` 显示可用的模型并逐个角色检查；运行时的 `providerStatus` 也由它提供，接单器的自检因此能用。插件因此多注入一个 `llm` 服务。
 - 在真实 dsh（`0.2.2-alpha.2` 与 `0.2.2-rc.5`）上验证：reviewer 的三个步骤用自己的模型，builder 的步骤用对话的模型；`doctor` 列出模型、逐个角色检查通过（`adapters/dsh/e2e`）。
-- 能力表中后续已补齐 `scheduleAgent`（见 [adapters/dsh/README.md](../../adapters/dsh/README.md)）、托管 Web 需求看板 `board` RPC 与内嵌 Web 界面插件（`adapters/dsh/plugin/client.js` + `webServer` `/laoshi/` 代理 + 阶段执行记录/原对话快捷跳转）；目前仍未接入或待后续确认的仅剩：平台的 agent profile（dsh 的 agent 预设可以对应，暂不做）、额度、平台工具信息、事件流替代轮询，以及浏览器能力探测。
+- 能力表中后续已补齐 `scheduleAgent`（见 [adapters/dsh/README.md](../../adapters/dsh/README.md)）、托管 Web 需求看板 `board` RPC 与内嵌 Web 界面插件（`adapters/dsh/plugin/client.js` + `webServer` `/laoshi/` 代理 + 阶段执行记录/原对话快捷跳转）；目前仍未接入或待后续确认的仅剩：平台的 agent profile（dsh 的 agent 预设可以对应，暂不做）、额度、平台工具信息，以及浏览器能力探测。

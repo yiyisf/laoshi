@@ -114,7 +114,11 @@ test("laoshi's requirements are read through its own command line", { skip: !fs.
     const opened = [];
     let on = true;
     const laoshi = createLaoshi({ dshHome, home, enabled: () => on, openChat: async (cwd, text) => (opened.push([cwd, text]), "session-of-laoshi"), notify: async (to, text) => void told.push([to, text]) });
+    const cold = Date.now();
     const [r] = await laoshi.list();
+    const warm = Date.now();
+    for (let i = 0; i < 3; i++) await laoshi.list({ maxAge: -1 });
+    assert.ok(Date.now() - warm < warm - cold, "读取由常驻进程回答，不必每次启动 node");
     assert.deepEqual([r.title, r.attention, r.running], ["短信验证码登录", "approval", false]);
     assert.ok(samePath(r.root, dir), `${r.root} 应当是 ${dir}`);
     assert.ok((await laoshi.detail(r.key)).files.includes("spec.md"));
@@ -130,6 +134,7 @@ test("laoshi's requirements are read through its own command line", { skip: !fs.
     assert.equal(told.length, 1);
     assert.equal(told[0][0], "steward-chat");
     assert.match(told[0][1], /短信验证码登录/);
+    laoshi.close();
     on = false;
     assert.deepEqual([laoshi.available(), await laoshi.list()], [false, []]);
   } finally {
