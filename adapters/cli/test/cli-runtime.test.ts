@@ -94,11 +94,17 @@ test("Codex：步骤是一次 codex exec --json；追问用同一个会话（exe
 });
 
 test("出错、超过单次运行上限都报为 error；不认识的 agent 写法给出说明", async () => {
-  const { repo, runtime } = setup({ builder: { provider: "claude/default" } }, 0.003);
+  const plain = setup({ builder: { provider: "claude/default" } });
   try {
-    const failed = await (await start(runtime, repo, "FAIL")).wait(20_000);
+    const failed = await (await start(plain.runtime, plain.repo, "FAIL")).wait(20_000);
     assert.equal(failed.status, "error");
     assert.match(failed.error ?? "", /boom/);
+  } finally {
+    await plain.runtime.close();
+  }
+  // Its own limit: on a busy machine starting a process alone can take longer than this one.
+  const { repo, runtime } = setup({ builder: { provider: "claude/default" } }, 0.003);
+  try {
     const slow = await (await start(runtime, repo, "SLEEP:5000")).wait(20_000);
     assert.equal(slow.status, "error");
     assert.match(slow.error ?? "", /单次运行的上限/);

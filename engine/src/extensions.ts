@@ -5,6 +5,10 @@
 //   - "script": runs a shell command (never PowerShell on Windows) and logs its output
 //   - "human" (O-F2): the run stops until a person confirms (`req approve`), like the design
 //     confirmation point
+//   - "mcp": calls one tool of a company platform's MCP server, by the engine, without a model
+// With `record`, what the platform answers is kept as a stage record (stage-records.ts, ADR 0011).
+// The alignment happens in the chat: `after: "align"` runs first when the run starts, and
+// `during: "align"` is done by the chat itself (else by the run, before anything else).
 // O-F1: an "ai" or "script" extension with `review: true` is a check: its problems go to a fix
 // step (the code review's fix, up to `maxRounds`), then it runs again. O-F3: `when` limits it to
 // requirements whose changed (or planned) files match, or that change the UI. O-F4: `before`.
@@ -17,6 +21,7 @@ import type { ProfileName, RequirementType } from "./config.js";
 import { matchesPath } from "./gate.js";
 
 export const EXTENSION_HOOKS = [
+  "align",
   "design",
   "design_review",
   "implement",
@@ -54,14 +59,36 @@ export interface ExtensionBase {
   after?: ExtensionHook;
   /** O-F4: fixed core stage before which this extension runs. */
   before?: ExtensionHook;
+  /** Done by the chat while it aligns the requirement with the requester ("ai" only). */
+  during?: "align";
   /** O-F3: conditions; runs every time when omitted. */
   when?: ExtensionWhen;
   /** Optional profile filter; runs on all profiles when omitted. */
   profiles?: ProfileName[];
   /** Optional requirement type filter ("feature" matches standard requirements); runs on all types when omitted. */
   types?: ExtensionRequirementType[];
-  /** "fail" (default) stops the pipeline on failure; "warn" logs a warning and continues. */
-  onFailure?: "warn" | "fail";
+  /**
+   * "fail" (default) stops the pipeline on failure; "warn" logs a warning and continues; "later"
+   * (with `record`) continues and tries again before the later stages.
+   */
+  onFailure?: "warn" | "fail" | "later";
+}
+
+/** Where the platform's number (and link) is in its answer: dot paths into its JSON, or a pattern for plain text. */
+export interface RecordSpec {
+  /** Default "id". */
+  id?: string;
+  /** Default "url". */
+  url?: string;
+  /** Default "summary". */
+  summary?: string;
+  /** Instead of `id`: a regular expression on the text; the group named id, the first group, or the match. */
+  pattern?: string;
+}
+
+/** The extension registers the stage in a company platform; the platform's number is the proof. */
+interface Recording {
+  record?: RecordSpec;
 }
 
 /** O-F1: a check whose problems go to a fix step, then it runs again. */
@@ -71,7 +98,7 @@ interface Reviewable {
   maxRounds?: number;
 }
 
-export interface AiExtensionStep extends ExtensionBase, Reviewable {
+export interface AiExtensionStep extends ExtensionBase, Reviewable, Recording {
   kind: "ai";
   role?: "builder" | "reviewer";
   /** Path to a skill directory (containing SKILL.md) or markdown file, relative to repo or absolute. */
@@ -81,7 +108,7 @@ export interface AiExtensionStep extends ExtensionBase, Reviewable {
   timeoutMinutes?: number;
 }
 
-export interface ScriptExtensionStep extends ExtensionBase, Reviewable {
+export interface ScriptExtensionStep extends ExtensionBase, Reviewable, Recording {
   kind: "script";
   /** Shell command to execute. */
   command: string;
@@ -99,10 +126,23 @@ export interface HumanExtensionStep extends ExtensionBase {
   who?: string;
 }
 
-export type ExtensionStep = AiExtensionStep | ScriptExtensionStep | HumanExtensionStep;
+/** Calls a tool of an MCP server named in the configuration's mcpServers. */
+export interface McpExtensionStep extends ExtensionBase, Recording {
+  kind: "mcp";
+  server: string;
+  tool: string;
+  /** The tool's arguments; texts may use {requirement.title}, {code.commit}, {records.<id>.id}, {file:spec.md}, … */
+  arguments?: Record<string, unknown>;
+  timeoutSeconds?: number;
+}
+
+export type ExtensionStep = AiExtensionStep | ScriptExtensionStep | HumanExtensionStep | McpExtensionStep;
+
+export const KIND_LABELS: Record<ExtensionStep["kind"], string> = { ai: "AI", script: "脚本", human: "人工确认", mcp: "MCP 工具" };
 
 /** "after design" / "before implement", for logs and the flow preview. */
-export function placementOf(step: Pick<ExtensionBase, "after" | "before">): { position: "before" | "after"; hook: ExtensionHook } {
+export function placementOf(step: Pick<ExtensionBase, "after" | "before" | "during">): { position: "before" | "after" | "during"; hook: ExtensionHook } {
+  if (step.during) return { position: "during", hook: step.during };
   return step.before ? { position: "before", hook: step.before } : { position: "after", hook: step.after as ExtensionHook };
 }
 
@@ -165,17 +205,21 @@ export function validateExtensions(raw: unknown, repoDir?: string): { extensions
 
     const after = typeof item.after === "string" ? item.after.trim() : "";
     const before = typeof item.before === "string" ? item.before.trim() : "";
-    if (after && before) errors.push(`${prefix} 只能写 after 或 before 中的一个`);
-    else if (before) {
+    const during = typeof item.during === "string" ? item.during.trim() : "";
+    if ([after, before, during].filter(Boolean).length > 1) errors.push(`${prefix} 只能写 after 或 before 中的一个（或 during）`);
+    else if (during) {
+      if (during !== "align") errors.push(`${prefix}.during 只能是 align（需求对齐期间，由对话来做）`);
+      else if (item.kind !== "ai") errors.push(`${prefix}：during align 只能用 ai 类型（对话按 skill 或 prompt 来做）；脚本和 mcp 用 after align`);
+    } else if (before) {
       if (!(BEFORE_HOOKS as readonly string[]).includes(before)) errors.push(`${prefix}.before 必须是 ${BEFORE_HOOKS.join("、")} 之一`);
     } else if (!(EXTENSION_HOOKS as readonly string[]).includes(after)) {
       errors.push(`${prefix}.after 必须是 ${EXTENSION_HOOKS.join("、")} 之一`);
     }
-    const placement = before ? { before: before as ExtensionHook } : { after: after as ExtensionHook };
+    const placement = during ? { during: "align" as const } : before ? { before: before as ExtensionHook } : { after: after as ExtensionHook };
 
     const kind = item.kind;
-    if (kind !== "ai" && kind !== "script" && kind !== "human") {
-      errors.push(`${prefix}.kind 必须是 "ai"、"script" 或 "human"`);
+    if (kind !== "ai" && kind !== "script" && kind !== "human" && kind !== "mcp") {
+      errors.push(`${prefix}.kind 必须是 "ai"、"script"、"mcp" 或 "human"`);
       return;
     }
 
@@ -199,9 +243,11 @@ export function validateExtensions(raw: unknown, repoDir?: string): { extensions
       }
     }
 
+    if (when && (during || after === "align")) errors.push(`${prefix}：对齐时还没有方案和改动，不能设置 when（可以用 profiles、types）`);
+
     let reviewable: Reviewable = {};
     if (item.review !== undefined || item.maxRounds !== undefined) {
-      if (kind === "human") errors.push(`${prefix}：human 类型不能设置 review / maxRounds`);
+      if (kind === "human" || kind === "mcp") errors.push(`${prefix}：${kind} 类型不能设置 review / maxRounds`);
       else if (item.review !== undefined && typeof item.review !== "boolean") errors.push(`${prefix}.review 必须是 true 或 false`);
       else if (item.review === true) {
         const ok = before ? (REVIEW_BEFORE_HOOKS as readonly string[]).includes(before) : (REVIEW_AFTER_HOOKS as readonly string[]).includes(after);
@@ -217,9 +263,31 @@ export function validateExtensions(raw: unknown, repoDir?: string): { extensions
     }
 
     const onFailure = item.onFailure ?? "fail";
-    if (onFailure !== "fail" && onFailure !== "warn") {
-      errors.push(`${prefix}.onFailure 必须是 "fail" 或 "warn"`);
+    if (onFailure !== "fail" && onFailure !== "warn" && onFailure !== "later") {
+      errors.push(`${prefix}.onFailure 必须是 "fail"、"warn" 或 "later"`);
     }
+
+    let record: RecordSpec | undefined;
+    if (item.record !== undefined && item.record !== false) {
+      if (kind === "human") errors.push(`${prefix}：human 类型不能设置 record（谁在什么时候确认，流水线自己会记）`);
+      else if (item.review === true) errors.push(`${prefix}：review 和 record 不能同时设置，请分成两个扩展`);
+      else if (item.record !== true && !isRecord(item.record)) errors.push(`${prefix}.record 必须是 true 或对象，例如 { "id": "data.id", "url": "data.url" }`);
+      else {
+        const r = item.record === true ? {} : (item.record as Record<string, unknown>);
+        const unknown = Object.keys(r).filter((k) => !["id", "url", "summary", "pattern"].includes(k));
+        if (unknown.length > 0) errors.push(`${prefix}.record 不认识：${unknown.join("、")}（可用 id、url、summary、pattern）`);
+        if (Object.values(r).some((v) => typeof v !== "string" || !v.trim())) errors.push(`${prefix}.record 中的值必须是文字`);
+        if (typeof r.pattern === "string") {
+          try {
+            new RegExp(r.pattern);
+          } catch (error) {
+            errors.push(`${prefix}.record.pattern 不是有效的正则表达式：${(error as Error).message}`);
+          }
+        }
+        record = r as RecordSpec;
+      }
+    }
+    if (onFailure === "later" && !record) errors.push(`${prefix}.onFailure 为 later 时要写 record：只有登记可以以后补`);
 
     let profiles: ProfileName[] | undefined;
     if (item.profiles !== undefined) {
@@ -252,7 +320,30 @@ export function validateExtensions(raw: unknown, repoDir?: string): { extensions
         ...(profiles ? { profiles } : {}),
         ...(types ? { types } : {}),
         ...(when ? { when } : {}),
-        onFailure: onFailure === "warn" ? "warn" : "fail",
+        onFailure: onFailure as ExtensionBase["onFailure"],
+      });
+    } else if (kind === "mcp") {
+      const server = typeof item.server === "string" ? item.server.trim() : "";
+      const tool = typeof item.tool === "string" ? item.tool.trim() : "";
+      if (!server) errors.push(`${prefix}.server 要写 mcpServers 中的名称`);
+      if (!tool) errors.push(`${prefix}.tool 要写工具的名称`);
+      if (item.arguments !== undefined && !isRecord(item.arguments)) errors.push(`${prefix}.arguments 必须是对象`);
+      const timeoutSeconds = item.timeoutSeconds !== undefined ? Number(item.timeoutSeconds) : 60;
+      if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) errors.push(`${prefix}.timeoutSeconds 必须是正数`);
+      extensions.push({
+        id,
+        title,
+        ...placement,
+        kind: "mcp",
+        server,
+        tool,
+        ...(isRecord(item.arguments) ? { arguments: item.arguments } : {}),
+        timeoutSeconds,
+        ...(profiles ? { profiles } : {}),
+        ...(types ? { types } : {}),
+        ...(when ? { when } : {}),
+        ...(record ? { record } : {}),
+        onFailure: onFailure as ExtensionBase["onFailure"],
       });
     } else if (kind === "ai") {
       const role = item.role ?? "builder";
@@ -280,8 +371,9 @@ export function validateExtensions(raw: unknown, repoDir?: string): { extensions
         ...(types ? { types } : {}),
         ...(timeoutMinutes ? { timeoutMinutes } : {}),
         ...(when ? { when } : {}),
+        ...(record ? { record } : {}),
         ...reviewable,
-        onFailure: onFailure === "warn" ? "warn" : "fail",
+        onFailure: onFailure as ExtensionBase["onFailure"],
       });
     } else {
       const command = typeof item.command === "string" ? item.command.trim() : "";
@@ -302,8 +394,9 @@ export function validateExtensions(raw: unknown, repoDir?: string): { extensions
         ...(types ? { types } : {}),
         timeoutSeconds,
         ...(when ? { when } : {}),
+        ...(record ? { record } : {}),
         ...reviewable,
-        onFailure: onFailure === "warn" ? "warn" : "fail",
+        onFailure: onFailure as ExtensionBase["onFailure"],
       });
     }
   });
@@ -322,11 +415,11 @@ export function mergeExtensions(base: ExtensionStep[], override: ExtensionStep[]
 /** Selects extensions applicable to a specific hook (after it, or with `before`, before it), profile, and requirement type. */
 export function selectExtensions(
   extensions: ExtensionStep[],
-  ctx: ({ after: ExtensionHook; before?: undefined } | { before: ExtensionHook; after?: undefined }) & { profile: ProfileName; type?: ExtensionRequirementType | null },
+  ctx: { after?: ExtensionHook; before?: ExtensionHook; during?: "align" } & { profile: ProfileName; type?: ExtensionRequirementType | null },
 ): ExtensionStep[] {
   const effectiveType: ExtensionRequirementType = ctx.type ?? "feature";
   return extensions.filter((step) => {
-    if (ctx.before !== undefined ? step.before !== ctx.before : step.before !== undefined || step.after !== ctx.after) return false;
+    if (step.before !== ctx.before || step.after !== ctx.after || step.during !== ctx.during) return false;
     if (step.profiles && step.profiles.length > 0 && !step.profiles.includes(ctx.profile)) return false;
     if (step.types && step.types.length > 0 && !step.types.includes(effectiveType)) return false;
     return true;
@@ -337,6 +430,7 @@ export interface ScriptExtensionResult {
   ok: boolean;
   exitCode: number | null;
   output: string;
+  stdout: string;
   logFile: string;
 }
 
@@ -366,11 +460,11 @@ export function runScriptExtension(
     [`# ${step.title} (${step.id})`, `hook: ${placementOf(step).position} ${placementOf(step).hook}`, `command: ${step.command}`, `cwd: ${cwd}`, `exitCode: ${r.status ?? "null"}`, "", output, ""].join("\n"),
     "utf8",
   );
-  return { ok: r.status === 0 && !r.error, exitCode: r.status, output, logFile };
+  return { ok: r.status === 0 && !r.error, exitCode: r.status, output, stdout: r.stdout ?? "", logFile };
 }
 
 /** Builds the complete prompt for an AI/skill extension step. */
-export function buildAiExtensionPrompt(step: AiExtensionStep, input: { repo: string; featureDir: string; resultFile?: string; round?: number }): string {
+export function buildAiExtensionPrompt(step: AiExtensionStep, input: { repo: string; featureDir: string; resultFile?: string; round?: number; contextFile?: string; recordKey?: string }): string {
   const where = placementOf(step);
   const parts: string[] = [
     `# 扩展步骤：${step.title}（${step.id}）`,
@@ -378,7 +472,9 @@ export function buildAiExtensionPrompt(step: AiExtensionStep, input: { repo: str
     "<pipeline-context>",
     `- 仓库目录：${input.repo}`,
     `- 功能目录：${input.featureDir}`,
-    `- 触发阶段：${where.hook} ${where.position === "before" ? "之前" : "之后"}`,
+    `- 触发阶段：${where.hook} ${where.position === "before" ? "之前" : where.position === "during" ? "期间" : "之后"}`,
+    ...(input.contextFile ? [`- 上下文文件（JSON：需求、提交、各步骤的结论）：${input.contextFile}`] : []),
+    ...(input.recordKey ? [`- 登记标识（重复提交时不变，平台支持的话一起提交）：${input.recordKey}`] : []),
     ...(step.review && input.round ? [`- 检查轮次：第 ${input.round} 次（最多修复 ${step.maxRounds ?? 2} 次）`] : []),
     "</pipeline-context>",
     "",
@@ -410,6 +506,38 @@ export function buildAiExtensionPrompt(step: AiExtensionStep, input: { repo: str
       "",
     );
   }
+  if (step.record && input.resultFile) parts.push(recordInstructions(input.resultFile), "");
   parts.push("完成后请直接总结产出与结论；不要修改无关文件。");
   return parts.join("\n");
+}
+
+/** How an agent (or the chat) hands in the platform's number. */
+export function recordInstructions(resultFile: string): string {
+  return [
+    "## 登记凭证",
+    "",
+    `在平台上登记后，把**平台返回的**编号写入 \`${resultFile}\`（JSON）：`,
+    "",
+    "```json",
+    '{ "record": { "id": "平台返回的编号", "url": "可以打开它的链接（没有就省略）", "summary": "一句话说明登记了什么" } }',
+    "```",
+    "",
+    '平台不可用、没有权限或没有返回编号时，写 `{ "error": "原因" }`。编号只能来自平台的回应：不要自己编，也不要用以前的编号代替。',
+  ].join("\n");
+}
+
+/** Reads what recordInstructions asks for. */
+export function readRecordFile(file: string): { ref: string; url: string | null; summary: string | null } | { error: string } | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!isRecord(raw)) return null;
+  if (typeof raw.error === "string" && raw.error.trim()) return { error: raw.error.trim().slice(0, 500) };
+  const r = raw.record;
+  if (!isRecord(r) || (typeof r.id !== "string" && typeof r.id !== "number") || !String(r.id).trim()) return null;
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : null);
+  return { ref: String(r.id).trim().slice(0, 200), url: text(r.url), summary: text(r.summary) };
 }

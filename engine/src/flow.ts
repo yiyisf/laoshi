@@ -23,11 +23,12 @@ export interface FlowNode {
 function extensionNode(e: ExtensionStep): FlowNode {
   const bits: string[] = [];
   if (e.kind === "human") bits.push(`人工确认${e.who ? `（${e.who}）` : ""}，用 req approve 继续`);
-  else if (e.review) bits.push(`检查：发现问题交给修复步骤，最多修复 ${e.maxRounds ?? 2} 轮`);
-  else bits.push(e.kind === "script" ? "脚本" : `AI（${e.role ?? "builder"}）`);
+  else if (e.kind !== "mcp" && e.review) bits.push(`检查：发现问题交给修复步骤，最多修复 ${e.maxRounds ?? 2} 轮`);
+  else bits.push(e.during ? "由对话在对齐时做，没做的由流水线补做" : e.kind === "script" ? "脚本" : e.kind === "mcp" ? `MCP 工具 ${e.server} / ${e.tool}` : `AI（${e.role ?? "builder"}）`);
+  if (e.kind !== "human" && e.record) bits.push("登记到公司平台，记下编号");
   if (e.when?.paths) bits.push(`仅当改动匹配 ${e.when.paths.join("、")}`);
   if (e.when?.uiChange !== undefined) bits.push(e.when.uiChange ? "仅当改界面" : "仅当不改界面");
-  if (e.kind !== "human") bits.push(e.onFailure === "warn" ? "失败时记录并继续" : "失败时停止");
+  if (e.kind !== "human") bits.push(e.onFailure === "later" ? "失败时继续，后面的阶段再补" : e.onFailure === "warn" ? "失败时记录并继续" : "失败时停止");
   return { kind: "extension", id: e.id, title: e.title, detail: bits.join("；") };
 }
 
@@ -42,6 +43,8 @@ export function describeFlow(config: PipelineConfig, input: { type: RequirementT
   const panel = (step: "design_review" | "code_review") =>
     config.reviewPanel.enabled && config.reviewPanel.steps.includes(step) && config.reviewPanel.profiles.includes(input.profile) ? "；第 1 轮由评审小组并行评审" : "";
 
+  nodes.push(...selectExtensions(config.extensions ?? [], { during: "align", profile: input.profile, type: input.type }).map(extensionNode));
+  ext("after", "align");
   ext("before", "design");
   const proposals = config.designProposals.enabled && config.designProposals.profiles.includes(input.profile) && input.type !== "assessment";
   core("design", input.type === "assessment" ? "评估调研" : "方案设计", proposals ? "先并行出几份方案提案，再比较定稿" : undefined);

@@ -144,6 +144,39 @@ export const createRuntime: RuntimeFactory = async () => {
   let worktreeCounter = 0;
   const startsByKey = new Map<string, number>();
 
+  /** An "ai" extension's agent: no step result, only (with `record`) the receipt the prompt names. */
+  const extensionAgent = (id: string, input: Parameters<AgentRuntime["startAgent"]>[0]): StepAgent => {
+    const key = input.labels["pipeline-step"];
+    const behavior: FakeBehavior = scenario.steps?.[key] ?? {};
+    record({ type: "start", agentId: id, key, role: input.role, prompt: input.prompt });
+    const file = /写入 `([^`]+\.receipt\.json)`/.exec(input.prompt)?.[1];
+    let turn = 0;
+    let asked = 0;
+    return {
+      id,
+      async wait(): Promise<WaitOutcome> {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const base = { error: null, lastMessage: "完成", pendingPermissions: [], usage: null };
+        if (behavior.permission && asked < 2) {
+          asked += 1;
+          return { ...base, status: "permission", pendingPermissions: [{ id: "perm-1", title: "调用公司平台" }] };
+        }
+        if (behavior.error) return { ...base, status: "error", error: behavior.error };
+        if (file && !behavior.neverWritesResult && !(turn === 0 && behavior.skipResultFirst)) {
+          fs.writeFileSync(path.join(input.cwd, file), JSON.stringify(behavior.result ?? { record: { id: "AI-1" } }));
+        }
+        return { ...base, status: "idle" };
+      },
+      async followUp(text) {
+        turn += 1;
+        record({ type: "followUp", agentId: id, key, text });
+      },
+      async archive() {
+        record({ type: "archive", agentId: id, key });
+      },
+    };
+  };
+
   const runtime: AgentRuntime = {
     async verifyOrigin(agentId, cwd) {
       record({ type: "verifyOrigin", agentId, cwd });
@@ -155,6 +188,7 @@ export const createRuntime: RuntimeFactory = async () => {
     async startAgent(input) {
       counter += 1;
       const id = `fake-agent-${counter}`;
+      if (/^ext:/.test(input.labels["pipeline-step"] ?? "") && !input.prompt.includes("- 结果文件")) return extensionAgent(id, input);
       const resultRel = contextValue(input.prompt, "结果文件");
       const featureDir = contextValue(input.prompt, "功能目录");
       const key = path.basename(resultRel, ".json");

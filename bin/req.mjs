@@ -37,7 +37,7 @@ const HELP = `laoshi ${version}（${kitRoot}）
   laoshi digest [--notify]     项目的需求总览；--notify 同时发到外部通知（如企业 IM）
   laoshi digest --schedule "0 9 * * 1"
                                让平台按时间表发送需求总览（例子为每周一 9:00）；取消：laoshi digest --cancel <ID>
-  laoshi sync <需求>           把需求同步到对接的外部系统（补发失败的调用、补建卡片、更新状态）
+  laoshi sync <需求>           把需求同步到对接的外部系统（补发失败的调用、补建卡片、更新状态、补阶段登记）
   laoshi review <需求>         在浏览器打开原型审查页：点选要改的地方、直接改文字，提交意见或确认方案
   laoshi code-review <需求>    代码审查页：看这次的改动和 AI 评审意见，在代码行上写意见，退回修改或评审通过
   laoshi review-fix <需求>     按代码审查页上退回的意见开始修改（插件里提交"退回修改"时自动执行）

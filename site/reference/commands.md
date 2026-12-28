@@ -30,7 +30,7 @@ Pi 中写作 `/skill:laoshi`（安装 `paseo-req-kit` 2.0 薄分发包时亦兼�
 | `laoshi start <需求> [--profile quick\|standard] [--phases gated] [--at 22:00]` | 启动流水线（通常由 `/laoshi` 在对话中启动） |
 | `laoshi digest [--notify] [--with-governance]` | 项目的需求总览；`--notify` 同时发到外部通知，`--with-governance` 附带近期合规率与安全事件摘要 |
 | `laoshi digest --schedule "0 9 * * 1"` | 让平台按时间表发送需求总览；取消：`laoshi digest --cancel <ID>` |
-| `laoshi sync <需求>` | 把需求同步到对接的外部系统：补发没有成功的调用、补建卡片、更新状态 |
+| `laoshi sync <需求>` | 把需求同步到对接的外部系统：补发没有成功的调用、补建卡片、更新状态；补上没有成功的阶段登记 |
 | `laoshi integration test [需求]` | 显示对接外部系统时每个事件会执行的命令，不真正调用 |
 | `laoshi start --from <系统>:<卡号> [--repo <仓库>]` | 从需求管理系统中的一张卡片开始需求：建功能目录和需求会话，问题和确认通过卡片描述；不写 `--repo` 时按子系统选仓库 |
 | `laoshi card check [<卡号> \| --all]` | 读取需求方在卡片中的回复，把新内容转给需求会话 |
