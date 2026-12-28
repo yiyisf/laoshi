@@ -2,7 +2,9 @@
 
 laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题写成 `## <版本> - <日期>`。每一版先写使用者会看到的变化，再写升级须知。laoshi 之前的历史见 paseo-req-kit 的更新记录（laoshi 从它的 1.15.0 抽出）。
 
-## 未发布
+## 0.5.0-beta.4 - 2026-12-28
+
+测试版（npm `beta` 标签，GitHub Pre-release）：dsh 上更省资源，各阶段可以登记到公司平台，流程更精简。安装：`npx -y @yiyi_zhang/laoshi@beta install --platform <dsh|paseo>`。
 
 ### 使用者会看到的变化
 
@@ -20,6 +22,10 @@ laoshi 的版本号遵循语义化版本，从 0.1.0 开始；每一版的标题
 - **行为变化**：流程扩展失败并停下流程（`onFailure` 为 `fail`，默认值）后，继续流程会重新执行这个扩展。以前会直接跳过它。确实要放行时，把它改成 `warn`。
 - `mcpServers` 只能写在本机或团队配置里，写在项目的 `.laoshi.json` 中会被忽略。
 - 想保留原来的步骤，在配置中写 `"streamline": { "handoff": false, "serviceStart": false }`，可以只关其中一项。
+
+### 使用前要知道
+
+- 在 Linux 上用真实的 dsh `0.3.0-rc.5` 和 `0.2.2-rc.5` 检查过，模型和公司平台是模拟的。还没有用真实模型、真实的公司平台，也没有在 Windows 的 dsh 上检查过。
 
 ## 0.5.0-beta.3 - 2026-12-28
 
