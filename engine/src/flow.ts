@@ -40,6 +40,7 @@ export function describeFlow(config: PipelineConfig, input: { type: RequirementT
   };
   const core = (id: string, title: string, detail?: string) => nodes.push({ kind: "core", id, title, ...(detail ? { detail } : {}) });
   const rounds = config.profiles[input.profile].rounds;
+  const lean = config.streamline;
   const panel = (step: "design_review" | "code_review") =>
     config.reviewPanel.enabled && config.reviewPanel.steps.includes(step) && config.reviewPanel.profiles.includes(input.profile) ? "；第 1 轮由评审小组并行评审" : "";
 
@@ -49,7 +50,7 @@ export function describeFlow(config: PipelineConfig, input: { type: RequirementT
   const proposals = config.designProposals.enabled && config.designProposals.profiles.includes(input.profile) && input.type !== "assessment";
   core("design", input.type === "assessment" ? "评估调研" : "方案设计", proposals ? "先并行出几份方案提案，再比较定稿" : undefined);
   ext("after", "design");
-  core("design_review", "方案审核 ⇄ 方案修订", `最多 ${rounds.designReview} 轮${panel("design_review")}`);
+  core("design_review", "方案审核 ⇄ 方案修订", `最多 ${rounds.designReview} 轮${panel("design_review")}${lean.designReview && input.profile === "quick" && input.type !== "assessment" ? `；低风险小改动（不超过 ${lean.maxFiles} 个文件、不碰高风险路径）不单独审核，由代码评审一并检查` : ""}`);
   ext("after", "design_review");
   if (input.type === "assessment") {
     ext("before", "report");
@@ -68,9 +69,9 @@ export function describeFlow(config: PipelineConfig, input: { type: RequirementT
   core("code_review", "代码评审 ⇄ 评审问题修复", `最多 ${rounds.codeReview} 轮${panel("code_review")}${config.checks.length > 0 ? `；每次改代码后运行质量门（${config.checks.map((c) => c.name).join("、")}）` : ""}`);
   ext("after", "code_review");
   ext("before", "handoff");
-  core("handoff", "提测说明");
-  ext("after", "handoff");
   const mode = input.profile === "quick" ? "continuous" : (input.mode ?? config.phases.mode);
+  core("handoff", "提测说明", lean.handoff && mode === "continuous" ? "由程序根据方案、实现记录和评审结果整理；记录不全时由 agent 写" : undefined);
+  ext("after", "handoff");
   if (mode === "develop-only") {
     ext("before", "report");
     core("report", "研发报告");
@@ -80,7 +81,7 @@ export function describeFlow(config: PipelineConfig, input: { type: RequirementT
   if (mode === "gated") nodes.push({ kind: "gate", id: "phase_gate", title: "研发完成，等待提测", detail: "由人决定什么时候开始测试验证" });
   const settings = config.profiles[input.profile];
   const serviceStart = config.phases.verify.environment === "deployed" ? false : (config.phases.verify.serviceStart ?? settings.serviceStart);
-  if (serviceStart) core("service_start", "服务启动验证", "方案判断有常驻服务时");
+  if (serviceStart) core("service_start", "服务启动验证", `方案判断有常驻服务时${lean.serviceStart ? "；服务由平台启动并通过健康检查的，不再单独验证" : ""}`);
   ext("before", "verify");
   core("verify", "功能验证", `发现缺陷时：${config.phases.verify.defects === "fix" ? `缺陷修复 ⇄ 复验，最多 ${rounds.defectFix} 轮` : config.phases.verify.defects === "handback" ? "交回研发重新开发" : "只记录"}`);
   ext("after", "verify");

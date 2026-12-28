@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type ExtensionStep, mergeExtensions, validateExtensions } from "./extensions.js";
+import { DEFAULT_STREAMLINE, type StreamlineSettings, validateStreamline } from "./lean.js";
 import { type McpServerConfig, validateMcpServers } from "./mcp-client.js";
 import { type IntegrationConfig, validateIntegrations } from "./integrations.js";
 import { NOTIFIER_EVENT_TYPES, type NotifierConfig } from "./notifiers.js";
@@ -378,6 +379,8 @@ export interface PipelineConfig {
    * fixed core stages, without altering the core pipeline skeleton.
    */
   extensions: ExtensionStep[];
+  /** Steps the engine does itself or leaves out when that loses nothing (ADR 0012). */
+  streamline: StreamlineSettings;
   /** Company platforms' MCP servers that "mcp" extensions call, by name (machine or team configuration only). */
   mcpServers: Record<string, McpServerConfig>;
   /** Organization governance policy (0.4 G2, report-only in 0.4; install-level only). */
@@ -478,6 +481,7 @@ export const DEFAULT_CONFIG: PipelineConfig = {
   designApproval: { mode: "ui", profiles: ["standard"], autoContinueHours: 0 },
   reviewAxes: { enabled: true, profiles: ["standard"] },
   extensions: [],
+  streamline: DEFAULT_STREAMLINE,
   mcpServers: {},
   policy: {
     mode: "off",
@@ -632,6 +636,7 @@ function merge(base: PipelineConfig, raw: Record<string, unknown>): PipelineConf
   };
   merged.reviewAxes = { ...base.reviewAxes, ...(isRecord(raw.reviewAxes) ? (raw.reviewAxes as Partial<PipelineConfig["reviewAxes"]>) : {}) };
   merged.policy = { ...base.policy, ...(isRecord(raw.policy) ? (raw.policy as Partial<PolicySettings>) : {}) };
+  merged.streamline = (raw.streamline === undefined || isRecord(raw.streamline) ? { ...base.streamline, ...((raw.streamline as object | undefined) ?? {}) } : raw.streamline) as PipelineConfig["streamline"];
   if (isRecord(raw.mcpServers)) merged.mcpServers = { ...base.mcpServers, ...(raw.mcpServers as PipelineConfig["mcpServers"]) };
   if (raw.extensions !== undefined) {
     if (Array.isArray(raw.extensions) && Array.isArray(base.extensions)) {
@@ -904,6 +909,8 @@ function validate(config: PipelineConfig): void {
   validatePolicy(config.policy);
   const extCheck = validateExtensions(config.extensions);
   if (extCheck.errors.length > 0) throw new ConfigError(extCheck.errors.join("；"));
+  const streamlineErrors = validateStreamline(config.streamline);
+  if (streamlineErrors.length > 0) throw new ConfigError(streamlineErrors.join("；"));
   const serverErrors = validateMcpServers(config.mcpServers);
   if (serverErrors.length > 0) throw new ConfigError(serverErrors.join("；"));
   for (const key of ["waitChunkSeconds", "permissionPollSeconds", "serviceReadySeconds", "queuePollSeconds"] as const) {

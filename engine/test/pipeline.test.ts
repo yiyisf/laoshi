@@ -1263,7 +1263,8 @@ test("Paseo profile：名称不存在时不启动，告诉对话现有哪些 pro
 });
 
 test("Paseo 管理的服务：服务启动和验证前用当前代码重启 paseo.json 中的服务，报告前停止", () => {
-  const env = setup();
+  // ADR 0012: with healthy services the separate step is left out (lean.test.ts); here it is kept.
+  const env = setup({ streamline: { serviceStart: false } });
   const { code, out } = runMain(env, {
     steps: { design: { result: { has_runnable_service: true } } },
     services: { names: ["web"] },

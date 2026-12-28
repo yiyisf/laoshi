@@ -35,6 +35,8 @@ export interface FakeBehavior {
   resultsByStart?: Array<Record<string, unknown>>;
   /** Files (relative to the repository) the agent writes in its first turn, like a code change. */
   writeFiles?: Record<string, string>;
+  /** Verdicts the verification writes per criterion instead of the usual one. */
+  criteria?: Record<string, string>;
   /** Files the agent deletes when it gets a follow-up (e.g. fixing what the quality gate found). */
   fixOnFollowUp?: string[];
 }
@@ -243,6 +245,13 @@ export const createRuntime: RuntimeFactory = async () => {
         } else {
           const artifact = path.join(input.cwd, featureDir, ARTIFACTS[stepId]);
           fs.appendFileSync(artifact, `\n## ${key}（模拟 agent，第 ${turn + 1} 个回合）\n`);
+          if (stepId === "verify" || stepId === "reverify") {
+            // A verdict for each criterion, as the prompt asks; `criteria` overrides some ("" leaves one out until asked).
+            const spec = fs.readFileSync(path.join(input.cwd, featureDir, "spec.md"), "utf8");
+            const usual = result?.result === "pass" ? "通过" : result?.result === "blocked" ? "无法验证" : "不通过";
+            const rows = [...new Set(spec.match(/AC-\d+\.\d+/g) ?? [])].map((id) => [id, turn > 0 && behavior.criteria?.[id] === "" ? usual : (behavior.criteria?.[id] ?? usual)]).filter(([, v]) => v);
+            fs.appendFileSync(artifact, `\n| AC | 结论 | 证据 |\n| --- | --- | --- |\n${rows.map(([id, v]) => `| ${id} | ${v} | 命令输出 |`).join("\n")}\n`);
+          }
           fs.appendFileSync(path.join(input.cwd, featureDir, "progress.md"), `- ${key}：完成\n`);
         }
         if (turn === 0 && behavior.writeFiles) {

@@ -15,3 +15,4 @@
 | [0009 自动更新：版本并存，验证后切换，失败换回](0009-auto-update-side-by-side.md) | 已采纳（dsh 在 Windows 上运行时替换插件文件待验证） |
 | [0010 总管先随 laoshi 分发，作为独立的包](0010-steward-ships-with-laoshi.md) | 已采纳（以后单独发布） |
 | [0011 阶段登记：由引擎把流程各阶段登记到公司平台](0011-stage-records.md) | 已采纳 |
+| [0012 精简步骤，并由引擎核对结果](0012-streamline-and-check.md) | 已采纳 |
