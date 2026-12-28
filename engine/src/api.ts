@@ -23,7 +23,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { resultText, stepName } from "./control.js";
-import { FEATURES_DIR, findWorktreeRun, listFeatures, resolveFeatureArg, summarize } from "./features.js";
+import { FEATURES_DIR, findWorktreeRun, fromFiles, listFeatures, resolveFeatureArg, summarize } from "./features.js";
 import { readOwner } from "./handover.js";
 import { apiHistory } from "./history.js";
 import { updateSummary } from "../../bin/update.mjs";
@@ -102,11 +102,14 @@ function usageOf(state: PipelineState | null) {
 }
 
 function readStateSafe(repo: string, featureDir: string): PipelineState | null {
-  try {
-    return readState(statePath(repo, featureDir));
-  } catch {
-    return null;
-  }
+  const file = statePath(repo, featureDir);
+  return fromFiles(`state\n${file}`, [file], () => {
+    try {
+      return readState(file);
+    } catch {
+      return null;
+    }
+  });
 }
 
 function currentSteps(state: PipelineState | null) {
@@ -277,6 +280,12 @@ function waitingOf(repo: string, featureDir: string, state: PipelineState | null
     card,
     canReply: Boolean(state.originSessionId) && (state.status === "waiting_for_business" || state.status === "waiting_for_approval"),
   };
+}
+
+/** The sessions a requirement belongs to: the chat it came from and every step's agent. */
+export function apiSessions(repo: string, featureDir: string): string[] {
+  const state = readStateSafe(repo, featureDir);
+  return state ? [state.originSessionId, ...state.history.map((h) => h.agentId)].filter((id): id is string => Boolean(id)) : [];
 }
 
 /** Requirements of the repository at `repo` (all its worktrees), or of the whole machine. */

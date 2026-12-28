@@ -8,7 +8,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { apiFile, apiList, apiRun, apiStatus, type ListItem } from "./api.js";
+import { apiFile, apiList, apiRun, apiSessions, apiStatus, type ListItem } from "./api.js";
 import { acceptanceText, type Answer, buildChecklist, type Checklist, readEvidenceFile, recordAcceptance, verdictOf } from "./checklist.js";
 import { type AuditCategory, auditEventsFile, readAuditEvents } from "./audit.js";
 import { DEFAULT_CONFIG, loadConfig, type PipelineConfig } from "./config.js";
@@ -71,6 +71,8 @@ export interface AcceptanceSubmitResult {
 export interface BoardHandlers {
   list: () => RequirementView[];
   detail: (repo: string, feature: string) => unknown;
+  /** The sessions of a requirement: the chat it came from, its steps' agents. */
+  sessions: (repo: string, feature: string) => string[];
   file: (repo: string, feature: string, file: string) => unknown;
   run: (input: { action: string; repo: string; featureDir: string; text?: string; to?: string; note?: string; verifyEnv?: string }) => { ok: boolean; message: string };
   history?: (repo: string, feature: string) => RequirementHistory | unknown;
@@ -246,13 +248,7 @@ export function createBoardServer(options: BoardServerOptions): { server: http.S
         const items = options.handlers.list();
         for (const item of items) {
           try {
-            const detail = options.handlers.detail(item.repo, item.featureDir) as {
-              run?: { originAgentId?: string | null } | null;
-              steps?: Array<{ agentId?: string | null }> | null;
-            } | null;
-            const matchedOrigin = detail?.run?.originAgentId === sessionId;
-            const matchedStep = Boolean(detail?.steps?.some((s) => s.agentId === sessionId));
-            if (matchedOrigin || matchedStep) {
+            if (options.handlers.sessions(item.repo, item.featureDir).includes(sessionId)) {
               sendJson(res, 200, {
                 matched: true,
                 key: item.key || `${item.repo}::${item.featureDir}`,
@@ -553,6 +549,7 @@ async function main(argv: string[]): Promise<number> {
   const handlers: BoardHandlers = {
     list: () => apiList({ repo: args.repo ?? process.cwd(), all: !args.repo }).map(toRequirementView),
     detail: (repo, feature) => apiStatus(repo, feature),
+    sessions: apiSessions,
     file: (repo, feature, file) => apiFile(repo, feature, file),
     history: (repo, feature) => apiHistory(repo, feature),
     run: ({ action, repo, featureDir, text, to, note, verifyEnv }) => {

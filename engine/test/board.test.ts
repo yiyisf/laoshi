@@ -29,6 +29,7 @@ test("createBoardServer 提供看板页面、详情/文件接口与受令牌保�
     platformName: "dsh",
     handlers: {
       list: () => SAMPLE,
+      sessions: () => [],
       detail: (repo, feature) => ({ repo, feature, files: ["preview.md", "spec.md"] }),
       file: (_repo, _feature, file) => ({ file, content: `# ${file}\n测试正文` }),
       run: (input) => {
@@ -142,6 +143,7 @@ test("createBoardServer 只读模式拒绝全部 POST /api/action", async () => 
     readOnly: true,
     handlers: {
       list: () => SAMPLE,
+      sessions: () => [],
       detail: () => ({}),
       file: () => ({}),
       run: () => ({ ok: true, message: "should not run" }),
@@ -179,6 +181,7 @@ test("createBoardServer 验收工作台支持读取清单、一键试用与提�
   const { server, csrfToken } = createBoardServer({
     handlers: {
       list: () => SAMPLE,
+      sessions: () => [],
       detail: () => ({ files: ["preview.md"] }),
       file: () => ({ content: "ok" }),
       run: () => ({ ok: true, message: "ok" }),
@@ -252,6 +255,7 @@ test("createBoardServer /api/history 返回变更记录、commit 与负责人信
   const { server } = createBoardServer({
     handlers: {
       list: () => SAMPLE,
+      sessions: () => [],
       detail: () => ({ files: [] }),
       file: () => ({ content: "" }),
       run: () => ({ ok: true, message: "ok" }),
@@ -284,7 +288,8 @@ test("createBoardServer 支持代理前缀、dsh 内嵌标记、主题参数与�
     platformName: "dsh",
     handlers: {
       list: () => SAMPLE,
-      detail: () => ({ files: ["spec.md"], run: { originAgentId: "sess-origin-1" }, steps: [{ key: "spec", stepId: "spec", title: "需求分析", attempt: 1, agentId: "sess-child-1", startedAt: "2026-11-24T01:00:00.000Z", minutes: 1.5, outcome: "completed", result: "通过" }] }),
+      sessions: () => ["sess-origin-1", "sess-child-1"],
+      detail: () => ({ files: ["spec.md"] }),
       file: () => ({ content: "" }),
       run: () => ({ ok: true, message: "ok" }),
     },
@@ -373,6 +378,7 @@ test("createBoardServer /api/stats、/api/config 与 /api/review-url 返回正�
     readOnly: true,
     handlers: {
       list: () => SAMPLE,
+      sessions: () => [],
       detail: () => ({}),
       file: () => ({ content: "" }),
       run: () => ({ ok: true, message: "ok" }),
@@ -427,6 +433,7 @@ test("看板实时更新（O-U1）：/api/events 在需求变化时推送 change
     liveIntervalMs: 30,
     handlers: {
       list: () => items,
+      sessions: () => [],
       detail: () => ({}),
       file: () => ({}),
       run: () => ({ ok: true, message: "" }),
@@ -497,6 +504,7 @@ test("验收证据接口（O-U4）：只为列表中的需求提供文件", asyn
   const { server } = createBoardServer({
     handlers: {
       list: () => SAMPLE,
+      sessions: () => [],
       detail: () => ({}),
       file: () => ({}),
       run: () => ({ ok: true, message: "" }),

@@ -168,6 +168,8 @@ window.__ModuleLoader__.load({
       return function SessionRequirementButton(props) {
         const sessionId = typeof props?.sessionId === "string" ? props.sessionId.trim() : "";
         const openState = typeof props?.useSession === "function" ? props.useSession((s) => s && s.openState) : "open";
+        // A requirement appears while its chat works on it: looked up again when a turn ends, not on a clock.
+        const running = typeof props?.useSession === "function" ? Boolean(props.useSession((s) => s && s.running)) : false;
         const visible = Boolean(sessionId) && openState === "open";
         const [match, setMatch] = react.useState(() => (sessionId && matchedSessionCache.get(sessionId)) || null);
 
@@ -206,14 +208,18 @@ window.__ModuleLoader__.load({
           check();
           const onFocus = () => check();
           if (typeof window !== "undefined") window.addEventListener("focus", onFocus);
-          const timer = typeof setInterval === "function" ? setInterval(check, 8000) : null;
+          // Only for what changes without a turn here (a requirement taken over elsewhere), and only while someone looks.
+          const idleCheck = () => {
+            if (typeof document === "undefined" || document.visibilityState !== "hidden") check();
+          };
+          const timer = typeof setInterval === "function" ? setInterval(idleCheck, 60_000) : null;
           return () => {
             cancelled = true;
             if (activeController) activeController.abort();
             if (typeof window !== "undefined") window.removeEventListener("focus", onFocus);
             if (timer !== null && typeof clearInterval === "function") clearInterval(timer);
           };
-        }, [visible, sessionId]);
+        }, [visible, sessionId, running]);
 
         if (!visible || !match || !match.matched) return null;
 

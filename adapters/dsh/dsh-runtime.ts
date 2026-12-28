@@ -4,7 +4,7 @@
 //
 // Worktrees and services are laoshi's builtin ones (engine/src/builtin, laoshi M2b): the methods
 // below are placeholders the runtime layer replaces. Each role can run on its own dsh model
-// (stepModel). Not yet: provider quota, platform agent profiles, event-stream wait, browser capabilities.
+// (stepModel). Not yet: provider quota, platform agent profiles, browser capabilities.
 import fs from "node:fs";
 import net from "node:net";
 import type { RunningTool } from "../../engine/src/scan-guard.js";
@@ -51,6 +51,10 @@ export function pluginClient(env: NodeJS.ProcessEnv = process.env, timeoutMs = 6
         if (reply.ok) resolve(reply.result as never);
         else reject(new Error(`dsh 插件：${reply.error}`));
       });
+      socket.on("close", () => {
+        clearTimeout(timer);
+        reject(new PluginUnavailableError(`laoshi 的 dsh 插件没有回应就断开了（${method}）：dsh 可能正在退出或重启`)); // no effect once answered
+      });
       socket.on("error", (e) => {
         clearTimeout(timer);
         reject(new PluginUnavailableError(`连不上 laoshi 的 dsh 插件（${paths.socket}）：${e.message}。请确认 dsh 正在运行`));
@@ -65,6 +69,10 @@ interface Status {
   pendingPermissions?: Array<{ id: string; title: string }>;
   usage?: { uncachedInputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } | null;
   error?: string | null;
+  /** From `wait`: still working when the time was up. */
+  timedOut?: boolean;
+  /** From `wait`, once the session stopped working. */
+  lastMessage?: string | null;
 }
 
 /** dsh's token usage in the engine's terms. */
@@ -105,31 +113,48 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * O-S2: how long to wait before the n-th (0-based) status check of one wait: `pollMs` at first,
- * then 1.5 times longer each time, up to 5 times `pollMs` (1 s → 5 s by default). A step runs for
- * minutes, so checking every second the whole time only loads dsh; a permission request or the end
- * of the step is still noticed within a few seconds.
+ * then 1.5 times longer each time, up to 5 times `pollMs` (1 s → 5 s by default). Only with a
+ * plugin from before `wait` (0.5.0-beta.3 and earlier, still running until dsh restarts).
  */
 export function pollDelay(pollMs: number, n: number): number {
   return Math.round(Math.min(pollMs * 5, pollMs * 1.5 ** n));
 }
 
+/** One `wait` call asks for at most this long: well within the client's own limit (60 seconds). */
+const WAIT_CALL_MS = 45_000;
+
 export function createRuntimeWithClient(call: PluginCall, log: (message: string) => void, pollMs = 1000): AgentRuntime {
+  let pushes = true;
+  /** The step's state when it stops working or needs an approval, or when `ms` have passed. */
+  const next = async (sessionId: string, ms: number, polls: number): Promise<Status> => {
+    if (pushes) {
+      try {
+        return await call<Status>("wait", { sessionId, timeoutMs: Math.min(ms, WAIT_CALL_MS) });
+      } catch (error) {
+        if (!/unknown method wait/.test((error as Error).message)) throw error;
+        pushes = false;
+        log("dsh 里运行的 laoshi 插件还是旧版本，暂时用定时查询等待步骤；重启 dsh 后开销更小、反应更快");
+      }
+    }
+    if (polls > 0) await sleep(Math.min(pollDelay(pollMs, polls - 1), ms));
+    return call<Status>("status", { sessionId });
+  };
+
   const stepAgent = (id: string): StepAgent => ({
     id,
     async wait(timeoutMs: number): Promise<WaitOutcome> {
       const deadline = Date.now() + timeoutMs;
       for (let n = 0; ; n++) {
-        const s = await call<Status>("status", { sessionId: id });
+        const s = await next(id, Math.max(0, deadline - Date.now()), n);
         const base = { error: null, lastMessage: null, pendingPermissions: [], usage: toAgentUsage(s.usage) };
         if (!s.exists) return { ...base, status: "error", error: `dsh 中找不到会话 ${id}` };
         if (s.pendingPermissions?.length) return { ...base, status: "permission", pendingPermissions: s.pendingPermissions };
         if (!s.running) {
-          const { text } = await call<{ text: string | null }>("lastMessage", { sessionId: id }).catch(() => ({ text: null }));
+          const text = s.lastMessage !== undefined ? s.lastMessage : (await call<{ text: string | null }>("lastMessage", { sessionId: id }).catch(() => ({ text: null }))).text;
           if (s.error) return { ...base, lastMessage: text, status: "error", error: s.error };
           return { ...base, lastMessage: text, status: "idle" };
         }
         if (Date.now() >= deadline) return { ...base, status: "timeout" };
-        await sleep(Math.min(pollDelay(pollMs, n), Math.max(0, deadline - Date.now())));
       }
     },
     async followUp(text: string): Promise<void> {

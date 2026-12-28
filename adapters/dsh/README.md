@@ -47,9 +47,31 @@ dsh plugin --profile web add file:<laoshi>/adapters/dsh/plugin
 | --- | --- | --- |
 | 联合需求（几个仓库各建工作区） | 用内置 worktree，单元测试覆盖了新建工作区，但还没有真实 dsh 端到端检查 | 内网实机验证 |
 | 额度、平台 agent profile | 返回 `null` | — |
-| 事件流替代轮询 | 轮询 `session/list` 等待步骤完成 | 需在真实 dsh 上确认插件事件流 API 后实现 |
 | 浏览器能力检测（`capabilities`） | 返回 `null` | 需在真实 dsh 上确认插件探测 API 后实现 |
 | Windows 上的端到端检查 | 运行时和插件按 Windows 写好（命名管道），已在内网 Windows 上用真实模型跑通需求全流程（2026-11-25，见下文），但 `e2e/run-e2e.mjs` 没有在 Windows 上跑过 | — |
+
+## 等待步骤的开销
+
+步骤要运行几分钟到几十分钟，引擎大部分时间在等。插件用 dsh 的事件通知引擎，不反复查询：
+
+- `wait`：一次调用等到步骤停下、要审批或时间到，最长 50 秒。步骤结束后立即返回，并带上最后一句话和用量。
+- 查一个会话时直接问 dsh 里已经加载的 agent。只有没加载的会话才查 `sessions.list`，它的开销随会话总数增长。
+- 步骤 agent 的命令随 `session/event` 记在内存里，历史只读一次。
+
+在 dsh 中测量（Linux，100 个历史对话，1 个步骤在运行；`e2e/perf.mjs`，2026-12-28）：
+
+| | dsh 0.2.2-rc.5 之前 | 之后 | dsh 0.3.0-rc.5 之前 | 之后 |
+| --- | --- | --- | --- | --- |
+| 查一次状态 | 172 ms | 2.4 ms | 63 ms | 2.2 ms |
+| 每分钟调用插件 | 35 次 | 11 次 | 36 次 | 11 次 |
+| dsh 每分钟的 CPU 时间（含 dsh 自己的） | 7.2 秒 | 3.8 秒 | 2.7 秒 | 2.6 秒 |
+| 步骤结束到引擎知道 | 2.1 秒 | 0.3 秒 | 1.5 秒 | 0.3 秒 |
+
+```sh
+LAOSHI_E2E_DSH=<装有 @deepseek-ai/dsh 的目录> npx tsx adapters/dsh/e2e/perf.mjs [--root <另一份 laoshi>] [--chats 100]
+```
+
+更新 laoshi 后、dsh 重启前，dsh 里运行的还是旧插件：引擎发现它没有 `wait` 时改用定时查询，并在日志里提示。
 
 ## 端到端检查
 

@@ -727,13 +727,17 @@ const DANGER_MAX_INTERRUPTS = 5;
  * person is told, and the agent is interrupted (while its turn runs) with what to do instead.
  * Each tool call is handled once, also across turns and pipeline restarts.
  */
-async function guardDanger(ctx: PipelineContext, agent: StepAgent, def: StepDef, agentTitle: string, key: string, turnRunning: boolean, memory: { count: number }): Promise<void> {
+async function guardDanger(ctx: PipelineContext, agent: StepAgent, def: StepDef, agentTitle: string, key: string, turnRunning: boolean, memory: { count: number; judged: Set<string> }): Promise<void> {
   const settings = ctx.config.dangerGuard;
   if (!settings.enabled || !ctx.runtime.toolCalls) return;
   const calls = await ctx.runtime.toolCalls(agent.id).catch(() => null);
   if (!calls) return;
   const seen = new Set((ctx.state.dangers ?? []).filter((d) => d.agentId === agent.id).map((d) => d.callId));
   for (const call of calls) {
+    // Each command is judged once, not at every look; again when its text grew (a call reported before it was complete).
+    const known = `${call.callId}:${call.text.length}`;
+    if (memory.judged.has(known)) continue;
+    memory.judged.add(known);
     if (seen.has(call.callId) || !["shell", "fetch", "unknown"].includes(call.kind)) continue;
     const danger = dangerOf(call.text, settings, { repo: agentRepo(ctx, agent) });
     if (!danger) continue;
@@ -781,7 +785,7 @@ function agentRepo(ctx: PipelineContext, agent: StepAgent): string {
 async function waitForTurn(ctx: PipelineContext, agent: StepAgent, def: StepDef, agentTitle: string, deadline: Deadline): Promise<AgentUsage | null> {
   const notifiedPermissions = new Set<string>();
   const guard: ScanGuardMemory = { interrupted: new Set(), count: 0 };
-  const danger = { count: 0 };
+  const danger = { count: 0, judged: new Set<string>() };
   let consecutiveErrors = 0;
   for (;;) {
     let remaining = deadline.at - Date.now();

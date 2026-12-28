@@ -53,6 +53,35 @@ const worktreeCache = new Map<string, { at: number; list: Worktree[] }>();
 export function setWorktreeCacheMs(ms: number): void {
   worktreeCacheMs = Math.max(0, ms);
   worktreeCache.clear();
+  fileCache.clear();
+}
+
+const fileCache = new Map<string, { signature: string; value: unknown }>();
+const FILE_CACHE_ENTRIES = 5_000;
+
+/**
+ * What `compute` makes of `files`, kept until one of them changes (its time, size or inode, or it
+ * comes or goes). Only in processes that stay (setWorktreeCacheMs): the board and `api serve` look
+ * at every requirement every few seconds, and nearly all of them have not changed. `keep` says
+ * whether a value depends on nothing but the files. The value is shared: do not change it.
+ */
+export function fromFiles<T>(key: string, files: string[], compute: () => T, keep: (value: T) => boolean = () => true): T {
+  if (worktreeCacheMs <= 0) return compute();
+  const signature = files
+    .map((f) => {
+      const s = fs.statSync(f, { throwIfNoEntry: false });
+      return s ? `${s.mtimeMs}:${s.size}:${s.ino}` : "-";
+    })
+    .join("|");
+  const hit = fileCache.get(key);
+  if (hit && hit.signature === signature) return hit.value as T;
+  const value = compute();
+  if (!keep(value)) fileCache.delete(key);
+  else {
+    if (fileCache.size >= FILE_CACHE_ENTRIES) fileCache.delete(fileCache.keys().next().value!);
+    fileCache.set(key, { signature, value });
+  }
+  return value;
 }
 
 /** Worktrees of the repository containing `repo`, or just `repo` outside git. */
@@ -151,8 +180,23 @@ function mtime(file: string): number {
   }
 }
 
+/** Everything a requirement's stage and summary are read from. */
+const SUMMARY_FILES = ["", "spec.md", "alignment.md", "acceptance.md", "changes.md", "report.md", ".pipeline/state.json", ".pipeline/tracked.json"];
+
 export function summarize(worktree: Worktree, name: string): FeatureSummary | null {
   const dir = path.join(worktree.path, FEATURES_DIR, name);
+  return fromFiles(
+    `summary\n${dir}\n${worktree.branch ?? ""}`,
+    SUMMARY_FILES.map((f) => path.join(dir, f)),
+    () => summarizeNow(worktree, name, dir),
+    // "Running" also depends on the engine's process still being there.
+    (s) => s !== null && !RUNNING_STAGES.has(s.stage),
+  );
+}
+
+const RUNNING_STAGES = new Set(["开发中", "已中断（可继续）"]);
+
+function summarizeNow(worktree: Worktree, name: string, dir: string): FeatureSummary | null {
   const specFile = path.join(dir, "spec.md");
   const alignmentFile = path.join(dir, "alignment.md");
   if (!fs.existsSync(specFile)) {
