@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // End-to-end check on a real dsh web host in a throwaway DSH_HOME; only the model is scripted.
 //   node e2e/run.mjs --dsh <dir with node_modules/@deepseek-ai/dsh> [--out <dir>] [--playwright <dir with node_modules/playwright-core>] [--pace <ms>]
+// --scenario multi plays one change over several repositories (multi.mjs) instead of person.mjs.
 // With --playwright the person's side goes through the real page, and screenshots land in <out>/shots.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -11,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { makeRequirement } from "./requirement.mjs";
 
-const { values: opt } = parseArgs({ options: { dsh: { type: "string" }, out: { type: "string" }, playwright: { type: "string" }, pace: { type: "string", default: "300" } } });
+const { values: opt } = parseArgs({ options: { dsh: { type: "string" }, out: { type: "string" }, playwright: { type: "string" }, pace: { type: "string", default: "300" }, scenario: { type: "string", default: "person" } } });
 if (!opt.dsh || !opt.playwright) {
   console.error("需要 --dsh <装有 @deepseek-ai/dsh 的目录> 和 --playwright <装有 playwright-core 的目录>");
   process.exit(2);
@@ -127,7 +128,7 @@ try {
   const shot = (n) => page.screenshot({ path: path.join(shots, `${n}.png`) });
   await page.goto(url);
   globalThis.page = page;
-  await import("./person.mjs").then((p) => p.run({ page, shot, until, sleep, check, mission, modelCalls, git, repo, home, halt, boot, withLaoshi }));
+  await import(`./${opt.scenario === "multi" ? "multi" : "person"}.mjs`).then((p) => p.run({ out, page, shot, until, sleep, check, mission, modelCalls, git, repo, home, halt, boot, withLaoshi }));
   check("页面没有报错", !errors.length, errors.join("\n"));
 } catch (e) {
   check("端到端检查没有完成", false, e.stack);

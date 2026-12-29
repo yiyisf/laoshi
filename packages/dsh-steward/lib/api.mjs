@@ -1,6 +1,6 @@
 // What the page asks for and does, under /steward/api. Everything here is the person acting, already
 // signed in to dsh; the steward hears of it with its next message (engine.note).
-import { overlaps, missionStub, missionView } from "./view.mjs";
+import { deliveryPlan, overlaps, missionStub, missionView } from "./view.mjs";
 import { recap, search } from "./recap.mjs";
 import { tokensOf } from "./engine.mjs";
 
@@ -43,10 +43,19 @@ export function createApi({ engine, store, settings, laoshi, ports, approvals, t
         await engine.deliver(m.id);
       } catch (e) {
         // Now it is the steward's turn, not only the page's: a fix has to be arranged or awaited.
-        if (["running", "attention"].includes(m.status)) engine.notice(m, `用户在页面上确认了合并，但没有合并成：${e.message}`);
+        if (["running", "attention"].includes(m.status)) engine.notice(m, `用户在页面上确认了${m.repos ? "交付" : "合并"}，但没有成功：${e.message}`);
         throw e;
       }
+      if (m.repos) return void engine.note(m, `用户在页面上确认了交付：\n${deliveryPlan(m)}`);
       engine.note(m, `用户在页面上确认合并到了 ${m.baseBranch}，提交 ${m.deliveredCommit.slice(0, 10)}`);
+    },
+    /** Look now instead of at the next round. */
+    merged: async (m) => {
+      await engine.checkMerged(m.id);
+    },
+    markMerged: async (m, { repo }) => {
+      await engine.markMerged(m.id, repo);
+      engine.note(m, `用户在页面上把 ${repo} 标记为已合并`);
     },
     /** Put a question about a mission into its chat, as the person's own words. */
     ask: (m, { text }) => {
@@ -69,7 +78,7 @@ export function createApi({ engine, store, settings, laoshi, ports, approvals, t
     },
     archive: (q) => search(engine.list().filter((m) => m.archivedAt), q.q).map(missionStub),
     report: (q) => ({ report: store.readReport(find(q.mission), q.task) }),
-    diff: async (q) => (await engine.diff(find(q.mission).id, q.task || undefined)) ?? { text: "", truncated: false },
+    diff: async (q) => (await engine.diff(find(q.mission).id, q.task || undefined, q.repo || undefined)) ?? { text: "", truncated: false },
     recap: (q) => {
       const m = find(q.mission);
       return { text: recap(m, { names: names(), tokens: tokensOf(m) }) };

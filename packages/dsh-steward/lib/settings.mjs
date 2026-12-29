@@ -15,6 +15,7 @@ export const FIELDS = {
   maxRounds: number("验收", "一个任务最多做几轮", "检查或评审不通过会退回重做，用完仍不通过就停下来问你", 1, 10),
   taskTimeoutMinutes: number("验收", "每一轮最长时间（分钟）", "", 1, 1440),
   checkTimeoutMinutes: number("验收", "每条检查命令最长时间（分钟）", "", 1, 240),
+  baseline: { group: "验收", label: "开始前试跑检查", hint: "在没改过的代码上先跑一遍项目的检查，早点发现环境问题和原来就没通过的检查；检查很慢时可以关掉", type: "boolean" },
   tokenBudget: number("用量与归档", "每份任务单的 token 上限", "超过就暂停，问你要不要继续；0 为不限", 0, 1e10),
   autoArchiveDays: number("用量与归档", "结束多少天后自动归档", "0 为不自动归档", 0, 3650),
   laoshi: { group: "配合", label: "和 laoshi 配合", hint: "安装了 laoshi 的 dsh 插件时，在这里一起显示需求", type: "boolean" },
@@ -97,7 +98,7 @@ export function createSettings({ file, config = {}, log = () => {} }) {
       const v = api.value;
       const source = (k) => (k in mine ? "mine" : k in given ? "profile" : "default");
       return {
-        fields: Object.entries(FIELDS).map(([key, f]) => ({ key, ...f, value: key === "laoshi" ? v.laoshi !== false : v[key], source: source(key), inherited: key in given ? given[key] : DEFAULT[key] })),
+        fields: Object.entries(FIELDS).map(([key, f]) => ({ key, ...f, value: f.type === "boolean" ? v[key] !== false : v[key], source: source(key), inherited: key in given ? given[key] : DEFAULT[key] })),
         roles: Object.entries(v.roles).map(([id, r]) => ({ id, name: r.name, notes: r.notes, writes: r.writes, internal: Boolean(r.internal), builtin: id in DEFAULT_ROLES, fromProfile: Boolean(given.roles?.[id]), provider: r.model?.provider ?? "", model: r.model?.model ?? "", reasoningEffort: r.model?.reasoningEffort ?? "", changed: Boolean(mine.roles?.[id]) })),
         projects: Object.entries(v.projects).map(([id, p]) => ({ id, ...p })),
         projectsSource: source("projects"),

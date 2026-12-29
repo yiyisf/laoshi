@@ -15,6 +15,7 @@
 | `~/.laoshi/audit/events.jsonl` | [audit-event.md](audit-event.md) | `schema: 1` |
 | 阶段登记：`records/`、`stage-records.md`、扩展的上下文文件 | [stage-record.md](stage-record.md) | `schema: 1` |
 | `~/.laoshi/survey/<代码库>/`、`.laoshi/system/defects.tsv` | [survey.md](survey.md) | `schema: 1` |
+| `<系统目录>/.laoshi/system.json` | [system-map.md](system-map.md) | `schema: 1` |
 | 引擎对 agent 平台的要求（`AgentRuntime`，`engine/src/runtime.ts`） | [agent-runtime.md](agent-runtime.md) | 以 `runtime.ts` 的类型为准 |
 
 格式版本的规则：

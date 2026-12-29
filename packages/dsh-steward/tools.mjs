@@ -11,6 +11,7 @@ const taskSchema = {
     title: { type: "string", description: "给用户看的中文短标题" },
     brief: { type: "string", description: "完整的任务说明。执行者看不到对话：写清背景、涉及的文件、具体要求、用户定过的事、不要做什么" },
     role: { type: "string", description: "交给谁，默认 builder" },
+    repo: { type: "string", description: "在哪个仓库里做。任务单写了 repos 时必填；一件事要改几个仓库，就每个仓库拆成一个任务" },
     depends_on: { type: "array", items: { type: "string" }, description: "要先完成的任务 id。只写真正需要对方结果的，其余会并行" },
     acceptance: { type: "array", items: { type: "string" }, description: "验收标准，逐条可以核对。会改文件的任务必填" },
     checks: { type: "array", items: { type: "string" }, description: "完成后由程序运行的命令，退出码 0 才算过。只写项目里确实存在的命令" + (process.platform === "win32" ? "，写成 npm test 这样直接调用程序的形式；这台机器由 cmd.exe 执行，不要用 PowerShell 或 bash 的语法" : "") },
@@ -59,10 +60,25 @@ export function apply(ctx) {
         title: { type: "string", description: "任务单的短标题" },
         goal: { type: "string", description: "整体要达到的结果，执行者和评审都会看到" },
         ...(Object.keys(steward.projects).length ? { project: { type: "string", enum: Object.keys(steward.projects), description: "在哪个项目里做，默认是对话所在的目录" } } : {}),
+        repos: {
+          type: "array",
+          description: "改动涉及几个仓库时必填，也包括只需要一起验证、不改动的仓库。仓库名从 system_map 得到",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name"],
+            properties: {
+              name: { type: "string" },
+              base: { type: "string", description: "从哪条分支开始。地图里规定了固定分支的不用写；其余要先让用户选定，不能自己猜" },
+              checks: { type: "array", items: { type: "string" }, description: "全部任务完成后在这个仓库里运行的检查，会加在地图里已有的检查之外" },
+            },
+          },
+        },
+        branch: { type: "string", description: "各仓库共用的工作分支名，按用户的习惯起，如 feature/需求号-短名；只在写了 repos 时有用" },
         tasks: { type: "array", items: taskSchema },
         priority: { type: "string", enum: ["high", "normal", "low"], description: "几份任务单同时进行时谁先用执行者，默认 normal" },
         after: { type: "string", description: "要等哪份任务单合并后再开始，写它的编号。这份工作建立在那份的结果上、或两份会改同一批文件时用" },
-        checks: { type: "array", items: { type: "string" }, description: "全部任务合在一起后再运行的检查，如完整测试" },
+        checks: { type: "array", items: { type: "string" }, description: "全部任务合在一起后再运行的检查，如完整测试。写了 repos 时，在各仓库并排放着的上级目录里运行，用来验证它们连起来能不能用" },
       },
     },
     execute: (args, exec) => steward.start(exec, args),
@@ -84,10 +100,11 @@ export function apply(ctx) {
         mission: { type: "string", description: "任务单编号，只有一份时可省略" },
         action: {
           type: "string",
-          enum: ["add_tasks", "retry", "message", "cancel_task", "pause", "resume", "cancel_mission", "set_priority", "archive"],
-          description: "set_priority 调整先后；archive 归档已结束的任务单；add_tasks 追加任务（可依赖已有任务）；retry 让卡住的任务带着 message 里的答复重做；message 给正在工作的执行者补充说明；cancel_task 取消任务和依赖它的任务；pause 不再开始新的工作；cancel_mission 停掉整份任务单",
+          enum: ["add_tasks", "retry", "message", "cancel_task", "pause", "resume", "cancel_mission", "set_priority", "archive", "check_merged", "mark_merged"],
+          description: "set_priority 调整先后；archive 归档已结束的任务单；add_tasks 追加任务（可依赖已有任务）；retry 让卡住的任务带着 message 里的答复重做；message 给正在工作的执行者补充说明；cancel_task 取消任务和依赖它的任务；pause 不再开始新的工作；cancel_mission 停掉整份任务单；check_merged 马上到远程核对推送的分支合并了没有；mark_merged 把一个仓库（写 repo）标记为已合并，只在程序核对不出来而用户明确说已经合并时用",
         },
         task: { type: "string" },
+        repo: { type: "string" },
         message: { type: "string" },
         priority: { type: "string", enum: ["high", "normal", "low"] },
         tasks: { type: "array", items: taskSchema },
@@ -97,7 +114,7 @@ export function apply(ctx) {
   });
   tool({
     name: "mission_deliver",
-    description: "把已完成的改动合并到用户开始时所在的分支。程序会弹窗请用户批准，不会推送。",
+    description: "交付已完成的改动，程序会弹窗请用户批准。一个仓库的：合并到用户开始时所在的分支，不推送。几个仓库的：全部预检通过后，按依赖顺序推送各自的工作分支，由用户在代码平台上合并；没有远程的仓库合并到本地。中途失败可以再次调用，会从没完成的仓库接着来。",
     parameters: { type: "object", additionalProperties: false, properties: { mission: { type: "string", description: "任务单编号，只有一份时可省略" } } },
     execute: (args, exec) => steward.deliver(exec, args),
   });
@@ -107,6 +124,22 @@ export function apply(ctx) {
     description: "在所有对话的任务单（包括已归档的）里查找以前做过的事：怎么拆的、结果如何、改了哪些文件。只能看，不能改别的对话的任务单。",
     parameters: { type: "object", additionalProperties: false, properties: { query: { type: "string", description: "关键词，空格分开表示都要出现；不写则列出最近的" } } },
     execute: async (args, exec) => steward.search(exec, args),
+  });
+  tool({
+    name: "system_map",
+    description:
+      "系统地图：哪些仓库要一起改、谁提供什么、谁用到什么、各自从哪条分支开始、用什么命令检查。show 查看，并列出每个仓库现在的分支和可选的基线；scan 扫描各仓库，给出一份地图草稿，不保存；save 保存用户确认过的地图，程序会再弹窗请用户批准。",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["show", "scan", "save"] },
+        map: { type: "object", additionalProperties: true, description: "save 时写整份地图，格式和 scan 给出的一样。每个仓库还可以写 role（负责什么）、notes（约定）、branches.base（固定分支名，或 release/* 这样每次由用户选的）、branches.protected、commit（提交说明的格式，含 {title}）、deliver（push 或 merge）、checks、taskChecks" },
+        ...(Object.keys(steward.projects).length ? { project: { type: "string", enum: Object.keys(steward.projects), description: "默认是对话所在的目录" } } : {}),
+      },
+    },
+    execute: (args, exec) => steward.system(exec, args),
   });
   const withLaoshi = steward.laoshi.available();
   if (withLaoshi)

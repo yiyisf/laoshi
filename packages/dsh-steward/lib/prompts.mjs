@@ -27,6 +27,13 @@ function upstream(mission, task, readReport) {
     .join("\n\n")}\n`;
 }
 
+/** Several repositories side by side: whose is whose, and what to do about the others. */
+function neighbours(repos, reviewing = false) {
+  if (!repos) return "";
+  const mine = repos.find((r) => r.mine);
+  return `\n## 这次变更涉及几个仓库\n\n你在 **${mine.name}** 里工作（当前目录）。其他仓库就在旁边，里面是这次变更到目前为止的代码，${reviewing ? "可以读来核对两边是否一致" : "只能读"}：\n\n${bullets(repos.filter((r) => !r.mine).map((r) => `${r.name}：\`../${r.dir}\`${r.role ? `（${r.role}）` : ""}`))}\n${reviewing ? "\n这个仓库改了对外的接口、消息、表结构或公共类时，核对旁边的使用方会不会因此出错；只看你这边是否兼容，对方还没改完不算问题。\n" : "\n不要修改其他仓库。发现那边也要改，或者和说明里的约定对不上时，用 blocked 说明要改什么、为什么，不要自己绕过去。\n"}${mine.notes ? `\n### ${mine.name} 的约定\n\n${mine.notes}\n` : ""}`;
+}
+
 const conventions = (mission) => (mission.conventions ? `\n## 项目约定\n\n${mission.conventions}\n` : "");
 
 const WHY = {
@@ -37,7 +44,7 @@ const WHY = {
   conflict: "\n## 注意：解决合并冲突\n\n你的改动已经完成，但和别的任务的改动冲突了。工作目录里正处在一次未完成的合并中。逐个文件解决冲突，两边的意图都要保留，去掉所有冲突标记。不要执行 git merge --abort、git reset 或 git commit，提交由程序完成。\n",
 };
 
-export function workerPrompt({ mission, task, kind, feedback, readReport }) {
+export function workerPrompt({ mission, repos, task, kind, feedback, readReport }) {
   const plain = mission.kind === "plain";
   return `你负责一项大任务中的一部分，需要独立完成。
 
@@ -47,7 +54,7 @@ ${WHY[kind] ?? ""}${feedback ? `\n${feedback}\n` : ""}
 ## 任务说明
 
 ${task.brief}
-${task.acceptance.length ? `\n## 验收标准\n\n${bullets(task.acceptance)}\n` : ""}${task.checks.length ? `\n## 完成后程序会运行这些检查，必须全部通过\n\n${bullets(task.checks.map((c) => `\`${c}\``))}\n` : ""}${upstream(mission, task, readReport)}${conventions(mission)}
+${task.acceptance.length ? `\n## 验收标准\n\n${bullets(task.acceptance)}\n` : ""}${task.checks.length ? `\n## 完成后程序会运行这些检查，必须全部通过\n\n${bullets(task.checks.map((c) => `\`${c}\``))}\n` : ""}${upstream(mission, task, readReport)}${neighbours(repos)}${conventions(mission)}
 ## 规则
 
 ${bullets(
@@ -65,7 +72,7 @@ ${bullets(
 ${REPORT}`;
 }
 
-export function reviewerPrompt({ mission, task, base, stat, again }) {
+export function reviewerPrompt({ mission, repos, task, base, stat, again }) {
   const shown = stat.files.slice(0, 60).map((f) => `- ${f.file}（+${f.add} -${f.del}）`);
   return `你是独立评审，判断一项改动能不能合并。改动不是你写的，也不要相信执行者的自述，只看代码和你亲自验证的结果。
 ${again ? "\n上一次评审没有给出可以识别的结论。这次务必以规定的 json 代码块结尾。\n" : ""}
@@ -87,7 +94,7 @@ ${bullets(task.acceptance)}
 ${shown.join("\n")}${stat.files.length > shown.length ? `\n- …另有 ${stat.files.length - shown.length} 个文件` : ""}
 
 ${task.checks.length ? `程序已经运行并通过：${task.checks.map((c) => `\`${c}\``).join("、")}\n` : "这项任务没有配置自动检查，请你自己运行相关测试。\n"}
-${mission.conventions ? `## 项目约定\n\n${mission.conventions}\n\n` : ""}## 怎么评
+${mission.conventions ? `## 项目约定\n\n${mission.conventions}\n\n` : ""}${neighbours(repos, true).trimStart()}${repos ? "\n" : ""}## 怎么评
 
 1. 逐条核对验收标准，每一条都要在代码里或运行结果里找到依据。
 2. 找真正的问题：结果错误、边界情况、破坏已有行为、安全问题。
