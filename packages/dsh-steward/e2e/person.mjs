@@ -3,7 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export async function run({ page, shot, until, sleep, check, mission, modelCalls, git, repo, home, halt, boot, withLaoshi }) {
+/** What a person does on the page, whatever the job. */
+export function hands({ page, until, sleep }) {
   const text = () => page.locator("body").innerText();
   const say = async (words) => {
     const box = page.locator("[data-composer-card] [contenteditable=true], [data-composer-card] textarea").first();
@@ -12,6 +13,25 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
     await page.keyboard.press("Enter");
   };
   const openPage = () => page.getByRole("button", { name: /^总管|件事等你处理/ }).first().click();
+  /** Past the welcome, with this directory open and the steward chosen. */
+  const open = async (repo) => {
+    await page.getByRole("button", { name: "继续" }).click();
+    const made = await page.evaluate(async (dir) => (await fetch("/api/workspace/create", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "client-request", rpcId: "e2e", method: "workspace/create", payload: { args: { request: { path: dir } } } }) })).json(), repo);
+    if (!made.result?.ok) throw new Error(`workspace/create: ${JSON.stringify(made)}`);
+    await page.reload();
+    await page.getByText("描述你想要构建的内容").waitFor(); // the workspace's blank session has opened
+    await until(async () => {
+      const choice = page.getByText("只需要和它说要做什么");
+      if (!(await choice.count())) await page.getByText("标准模式").first().click();
+      await sleep(400);
+      return choice.click({ timeout: 1000 }).then(() => true, () => false);
+    }, "选择总管", 10_000);
+  };
+  return { text, say, openPage, open };
+}
+
+export async function run({ page, shot, until, sleep, check, mission, modelCalls, git, repo, home, halt, boot, withLaoshi }) {
+  const { text, say, openPage, open } = hands({ page, until, sleep });
   const openMission = async (title) => {
     await openPage();
     const tab = page.locator(".stw-tabs button").first();
@@ -21,17 +41,7 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   };
   const DUE = "待办工具支持截止日期";
 
-  await page.getByRole("button", { name: "继续" }).click();
-  const made = await page.evaluate(async (dir) => (await fetch("/api/workspace/create", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "client-request", rpcId: "e2e", method: "workspace/create", payload: { args: { request: { path: dir } } } }) })).json(), repo);
-  if (!made.result?.ok) throw new Error(`workspace/create: ${JSON.stringify(made)}`);
-  await page.reload();
-  await page.getByText("描述你想要构建的内容").waitFor(); // the workspace's blank session has opened
-  await until(async () => {
-    const choice = page.getByText("只需要和它说要做什么");
-    if (!(await choice.count())) await page.getByText("标准模式").first().click();
-    await sleep(400);
-    return choice.click({ timeout: 1000 }).then(() => true, () => false);
-  }, "选择总管", 10_000);
+  await open(repo);
   await say("todo 命令想支持截止日期，过期的要能看出来，列表按日期排");
   check("回复下面留着实时任务卡", await until(async () => (await page.locator(".stw-card li").count()) === 5, "任务卡", 15_000));
   check("输入框上方有进展条", (await page.locator(".stw-strip").count()) === 1);

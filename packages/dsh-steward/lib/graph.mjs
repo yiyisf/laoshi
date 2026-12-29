@@ -15,7 +15,7 @@ export class PlanError extends Error {
 }
 
 /** New tasks in the engine's shape. `existing` are the mission's tasks they may depend on. */
-export function normalizeTasks(input, { roles, existing = [] }) {
+export function normalizeTasks(input, { roles, existing = [], repos }) {
   const problems = [];
   if (!Array.isArray(input) || input.length === 0) throw new PlanError(["tasks 至少要有一项"]);
   if (input.length + existing.length > MAX_TASKS) throw new PlanError([`一次安排最多 ${MAX_TASKS} 个任务，请合并或分批`]);
@@ -40,6 +40,10 @@ export function normalizeTasks(input, { roles, existing = [] }) {
       checks: list(raw?.checks),
       review: raw?.review !== false,
     };
+    if (repos) {
+      task.repo = text(raw?.repo);
+      if (!repos.includes(task.repo)) problems.push(`${at}：要写 repo（在哪个仓库里做），可用：${repos.join("、")}。一件事要改几个仓库时，每个仓库拆成一个任务`);
+    }
     if (task.brief.length < 10) problems.push(`${at}：brief 太短。执行者看不到你和用户的对话，要把背景、位置、要求写全`);
     if (task.writes && !task.acceptance.length) problems.push(`${at}：会改文件的任务要写 acceptance（验收标准）`);
     return task;

@@ -12,8 +12,9 @@ import { createLaoshi } from "./lib/laoshi.mjs";
 import { search } from "./lib/recap.mjs";
 import { createSettings, projectOf } from "./lib/settings.mjs";
 import { createStore } from "./lib/store.mjs";
+import { baseOf, checkSystem, childRepos, draftSystem, findSystem, readMap, reposOf, saveSystem } from "./lib/system.mjs";
 import { buildTrace, describeCall, traceText } from "./lib/trace.mjs";
-import { missionText, taskText } from "./lib/view.mjs";
+import { deliveryPlan, missionText, systemText, taskText } from "./lib/view.mjs";
 
 export const name = "dsh-steward";
 export const inject = ["agents", "subagents", "sessionController", "approval", "shell"];
@@ -24,10 +25,10 @@ const WORKER_DENY = [
   ...["subagent", "subagent_fork", "list_subagent_models", "list_agents", "send_message", "wait_agent", "interrupt_agent", "session_send_message", "workflow", "ralph"], // other agents
   ...["schedule_create", "schedule_edit", "schedule_list", "schedule_view", "create_goal", "update_goal", "get_goal"], // living on after the task
   ...["plugin_manager", "plugin_market", "cordis_inspect", "cordis_define", "cordis_run", "cordis_stop", "cordis_undefine"], // the host itself
-  ...["mission_start", "mission_status", "mission_update", "mission_deliver", "mission_search", "laoshi"],
+  ...["mission_start", "mission_status", "mission_update", "mission_deliver", "mission_search", "system_map", "laoshi"],
 ];
 const WRITE_TOOLS = ["write", "edit", "apply_patch"];
-const LIVE = ["concurrency", "maxAgents", "maxRounds", "taskTimeoutMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "links"];
+const LIVE = ["concurrency", "maxAgents", "maxRounds", "taskTimeoutMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "baseline", "links"];
 
 /**
  * @param {any} ctx
@@ -212,7 +213,14 @@ export function apply(ctx, config = {}) {
     }
     for (const [id, p] of Object.entries(projects)) {
       if (!fs.existsSync(p.path)) say(false, `项目“${id}”`, `目录不存在：${p.path}`);
-      else if (!(await engine.git.inspect(p.path))) say(false, `项目“${id}”`, "不是 git 仓库（或还没有提交），任务会直接在目录里改动，没有隔离和评审");
+      else if (!(await engine.git.inspect(p.path)) && childRepos(p.path).length) {
+        try {
+          const at = findSystem(p.path);
+          say(at ? true : null, `项目“${id}”`, at ? `系统地图里有 ${Object.keys(at.repos).length} 个仓库` : `下面有 ${childRepos(p.path).length} 个仓库，还没有系统地图。可以让总管扫描并生成`);
+        } catch (e) {
+          say(false, `项目“${id}”`, e.message);
+        }
+      } else if (!(await engine.git.inspect(p.path))) say(false, `项目“${id}”`, "不是 git 仓库（或还没有提交），任务会直接在目录里改动，没有隔离和评审");
       else {
         try {
           projectOf(p.path, projects);
@@ -275,6 +283,38 @@ export function apply(ctx, config = {}) {
   };
   const cwdOf = (agent) => ctx.get("workingDirectory")?.get(agent.session) ?? agent.session.header.cwd ?? process.cwd();
 
+  const directoryOf = (exec, args) => {
+    if (!args.project) return cwdOf(exec.agent);
+    const { projects } = settings.value;
+    if (!projects[args.project]) throw new Error(`没有登记名为 ${args.project} 的项目，可用：${Object.keys(projects).join("、") || "（无）"}`);
+    return projects[args.project].path;
+  };
+
+  /** The repositories of one change, each with the branch it starts from and its own rules. */
+  async function joint(directory, wanted) {
+    const { system, repos } = reposOf(directory);
+    const problems = [];
+    const out = await Promise.all(wanted.map(async (w) => {
+      const r = repos[w?.name];
+      if (!r) return void problems.push(`没有名为 ${w?.name} 的仓库，可用：${Object.keys(repos).join("、") || "（无）"}`);
+      let base = typeof w.base === "string" ? w.base.trim() : "";
+      if (!base) {
+        const known = await baseOf(engine.git, r);
+        base = known.choice;
+        if (!base) return void problems.push(`${r.name}：${r.base ? `基线规则是 ${r.base}，对得上的有` : "没有规定从哪条分支开始，可能是"} ${known.options.join("、") || "（没有找到）"}。请让用户选定，再写在 base 里`);
+      }
+      const own = projectOf(r.path, settings.value.projects);
+      const checks = [...new Set([...r.checks, ...own.checks])];
+      const taskChecks = [...new Set([...r.taskChecks, ...own.taskChecks])];
+      const extra = (Array.isArray(w.checks) ? w.checks : []).map((c) => String(c).trim()).filter(Boolean);
+      return { name: r.name, path: r.path, role: r.role, baseBranch: base, protected: r.protected, commit: r.commit, deliver: r.deliver, provides: r.provides, consumes: r.consumes, conventions: [r.notes, own.notes].filter(Boolean).join("\n\n"), checks: [...new Set([...checks, ...extra])], taskChecks, standing: [...checks, ...taskChecks] };
+    }));
+    const names = wanted.map((w) => w?.name);
+    if (new Set(names).size !== names.length) problems.push("repos 里有重复的仓库");
+    if (problems.length) throw new Error(`还不能开始：\n- ${problems.join("\n- ")}`);
+    return { project: { name: system?.name ?? path.basename(directory) }, repos: out };
+  }
+
   const service = {
     get roles() {
       return engine.roles;
@@ -284,15 +324,16 @@ export function apply(ctx, config = {}) {
     },
     laoshi,
     async start(exec, args) {
-      let directory = cwdOf(exec.agent);
-      if (args.project) {
-        const { projects } = settings.value;
-        directory = projects[args.project]?.path;
-        if (!directory) throw new Error(`没有登记名为 ${args.project} 的项目，可用：${Object.keys(projects).join("、") || "（无）"}`);
-      }
-      const m = await engine.start({ sessionId: exec.agent.id, callId: exec.callId, directory, title: args.title, goal: args.goal, tasks: args.tasks, checks: args.checks, priority: args.priority, after: args.after, project: projectOf(directory, settings.value.projects) });
+      const directory = directoryOf(exec, args);
+      const several = Array.isArray(args.repos) && args.repos.length ? await joint(directory, args.repos) : null;
+      if (!several && childRepos(directory).length && !(await engine.git.inspect(directory))) throw new Error(`${directory} 下面有几个仓库（${childRepos(directory).map((d) => path.basename(d)).join("、")}）。请在 repos 里写明这次要改哪些，并给每个任务写 repo`);
+      const m = await engine.start({ repos: several?.repos, branch: args.branch, sessionId: exec.agent.id, callId: exec.callId, directory, title: args.title, goal: args.goal, tasks: args.tasks, checks: args.checks, priority: args.priority, after: args.after, project: several?.project ?? projectOf(directory, settings.value.projects) });
       const notes = [missionText(view(m)), m.status === "queued" ? "已经排队，前一份合并后会自动开始。" : "已经在后台开始。需要决定、卡住或全部完成时会通知你，不用反复查询。"];
       if (m.dirtyAtStart) notes.push(`注意：仓库里有 ${m.dirtyAtStart} 处没提交的改动，执行者看不到它们；要合并时也需要先处理。请告诉用户。`);
+      const dirty = (m.repos ?? []).filter((r) => r.dirtyAtStart);
+      if (dirty.length) notes.push(`注意：${dirty.map((r) => `${r.name} 有 ${r.dirtyAtStart} 处`).join("，")}没提交的改动，不会带进这次变更。请告诉用户。`);
+      const noted = (m.repos ?? []).filter((r) => r.notes?.length);
+      if (noted.length) notes.push(`注意，请告诉用户：\n${noted.map((r) => `- ${r.name}：${r.notes.join("；")}`).join("\n")}`);
       if (m.kind === "plain") notes.push("注意：这个目录不是 git 仓库，执行者会直接在目录里改动，没有隔离、独立评审和合并确认。请告诉用户。");
       return { mission: m.id, text: notes.join("\n\n") };
     },
@@ -329,6 +370,8 @@ export function apply(ctx, config = {}) {
       else if (args.action === "cancel_mission") await engine.cancel(m.id);
       else if (args.action === "set_priority") engine.setPriority(m.id, need("priority"));
       else if (args.action === "archive") engine.archive(m.id);
+      else if (args.action === "check_merged") await engine.checkMerged(m.id);
+      else if (args.action === "mark_merged") await engine.markMerged(m.id, need("repo"));
       else throw new Error(`没有 action ${args.action}`);
       return { mission: m.id, text: [extra, missionText(view(m))].filter(Boolean).join("\n\n") };
     },
@@ -351,9 +394,7 @@ export function apply(ctx, config = {}) {
         return say([...items.map(line), ...aligning].join("\n") || "laoshi 里没有进行中的需求。");
       }
       if (args.action === "start") {
-        let directory = cwdOf(exec.agent);
-        if (args.project) directory = settings.value.projects[args.project]?.path ?? directory;
-        await laoshi.begin({ directory, text: need("text"), title: args.title, from: exec.agent.id });
+        await laoshi.begin({ directory: directoryOf(exec, args), text: need("text"), title: args.title, from: exec.agent.id });
         return say("已经新开了一个 laoshi 对话，它会和用户逐项对齐需求。请告诉用户：在左侧对话列表或“总管”页里打开它，回答它的问题。需要用户处理或做完时会通知你。");
       }
       const r = await laoshi.find(need("key"));
@@ -369,6 +410,32 @@ export function apply(ctx, config = {}) {
       }
       return say(await laoshi.run(r.key, args.action, args.text));
     },
+    /** The map of the repositories that are changed together: read it, draft it, save it. */
+    async system(exec, args) {
+      const say = (text) => ({ mission: "", text });
+      const at = directoryOf(exec, args);
+      const known = findSystem(at);
+      const dir = known?.dir ?? (childRepos(at).length ? path.resolve(at) : path.dirname(path.resolve((await engine.git.inspect(at))?.root ?? at)));
+      if (args.action === "show") {
+        const { system, repos } = reposOf(at);
+        if (!Object.keys(repos).length) return say(`${dir} 下面没有找到 git 仓库。`);
+        const bases = await Promise.all(Object.values(repos).map((r) => baseOf(engine.git, r).catch((e) => ({ options: [], error: e.message }))));
+        return say(systemText(system, Object.values(repos), bases));
+      }
+      if (args.action === "scan") {
+        const { map, notes } = await draftSystem(engine.git, dir, readMap(dir));
+        return say(`${known ? "在现有地图上补充的" : ""}草稿，还没有保存。构建文件里写明的是事实；带 "sure": false 的是按名字或代码推断的，要请用户确认。\n\n\`\`\`json\n${JSON.stringify(map, null, 2)}\n\`\`\`${notes.length ? `\n\n还发现：\n- ${notes.join("\n- ")}` : ""}`);
+      }
+      if (args.action !== "save") throw new Error(`没有 action ${args.action}`);
+      const map = typeof args.map === "string" ? JSON.parse(args.map) : args.map;
+      const had = Object.keys(readMap(dir)?.repos ?? {});
+      const has = Object.keys(map?.repos ?? {});
+      const changes = [`${has.length} 个仓库：${has.join("、")}`, had.some((n) => !has.includes(n)) && `去掉了 ${had.filter((n) => !has.includes(n)).join("、")}`].filter(Boolean).join("；");
+      checkSystem(map, dir);
+      const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "system_map", callId: exec.callId, reason: `${had.length ? "更新" : "保存"}系统地图到 ${path.join(dir, ".laoshi", "system.json")}。${changes}`, signal: exec.signal });
+      if (outcome !== "allowed-once") return say("用户没有同意，地图没有保存。");
+      return say(`已保存：${saveSystem(dir, map)}`);
+    },
     /** Merging into the person's branch is the one step the program itself asks the person about. */
     async deliver(exec, args) {
       const m = own(exec.agent, args.mission);
@@ -378,14 +445,15 @@ export function apply(ctx, config = {}) {
         agent: exec.agent,
         toolName: "mission_deliver",
         callId: exec.callId,
-        reason: `把“${m.title}”的改动合并到 ${m.baseBranch}：${m.stat.files} 个文件，+${m.stat.add} -${m.stat.del}`,
+        reason: m.repos ? `交付“${m.title}”，按这个顺序：\n${deliveryPlan(m)}` : `把“${m.title}”的改动合并到 ${m.baseBranch}：${m.stat.files} 个文件，+${m.stat.add} -${m.stat.del}`,
         signal: exec.signal,
       });
       if (outcome !== "allowed-once") {
         const never = ctx.approval.effectivePolicy?.(exec.agent.session) === "never";
-        return { mission: m.id, text: `没有合并：${never ? "这个对话设为不询问用户，程序不能替用户决定。请用户换成会询问的权限模式，或自己执行" : "用户没有批准。需要的话用户可以自己执行"} \`git merge --no-ff ${m.branch}\`。改动仍在这个分支上。` };
+        return { mission: m.id, text: `没有合并：${never ? "这个对话设为不询问用户，程序不能替用户决定。请用户换成会询问的权限模式，或在任务页上操作" : "用户没有批准"}。${m.repos ? `改动仍在各仓库的本地分支 ${m.workBranch} 上。` : `需要的话用户可以自己执行 \`git merge --no-ff ${m.branch}\`。改动仍在这个分支上。`}` };
       }
       await engine.deliver(m.id);
+      if (m.repos) return { mission: m.id, text: `${missionText(view(m))}\n\n${m.status === "merging" ? "请告诉用户按上面的顺序到代码平台上建合并请求并合并。程序每 5 分钟核对一次，全部合并后会通知你；用户说合好了，就用 check_merged 马上核对。" : ""}` };
       return { mission: m.id, text: `已合并到 ${m.baseBranch}，提交 ${m.deliveredCommit.slice(0, 10)}。没有推送。` };
     },
   };
@@ -395,7 +463,7 @@ export function apply(ctx, config = {}) {
 
   // Once the host has settled: spawning needs the chat's agent, its preset and the model providers.
   const start = setTimeout(() => engine.recover(), 3_000);
-  const timers = [setInterval(() => engine.sweep(), 3_600_000), setInterval(() => laoshi.follow().catch((e) => log({ laoshi: String(e?.message ?? e) })), 60_000)];
+  const timers = [setInterval(() => engine.sweep(), 3_600_000), setInterval(() => engine.followMerges().catch((e) => log({ merges: String(e?.message ?? e) })), 300_000), setInterval(() => laoshi.follow().catch((e) => log({ laoshi: String(e?.message ?? e) })), 60_000)];
   for (const t of timers) t.unref?.();
   ctx.effect(() => async () => {
     clearTimeout(start);

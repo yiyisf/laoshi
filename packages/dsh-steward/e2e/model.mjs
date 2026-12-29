@@ -28,6 +28,18 @@ export const NEXT = {
   goal: "todo 命令可以把待办导出成 CSV 文件，包含截止日期",
   tasks: [{ id: "export", title: "导出为 CSV", brief: "新增 export.js，导出 toCsv(todos)，列为标题和截止日期。依赖截止日期那份工作的 store.js。", acceptance: ["第一行是表头"], checks: ["test -f format.js", "node --test"], review: false }],
 };
+// One change over several repositories (multi.mjs).
+export const MULTI = {
+  title: "库存按仓库查询",
+  goal: "库存接口支持按仓库编号查询，订单下单时带上仓库编号",
+  branch: "feature/M-7",
+  repos: [{ name: "order-service" }, { name: "stock-service", base: "release/3.10" }, { name: "mall-common", base: "main" }],
+  checks: ["grep -q warehouse stock-service/api.json && grep -q warehouse order-service/order.js"],
+  tasks: [
+    { id: "api", repo: "stock-service", title: "接口增加仓库编号", brief: "在 api.json 里增加可选参数 warehouse，不传时返回全部仓库的合计。", acceptance: ["api.json 有 warehouse"], checks: ["grep -q warehouse api.json"] },
+    { id: "use", repo: "order-service", title: "下单时带上仓库编号", brief: "order.js 调用库存接口时传 warehouse，约定见 ../stock-service/api.json。", acceptance: ["调用时传 warehouse"], depends_on: ["api"], review: false },
+  ],
+};
 const test = (file, body) => `printf '%s\\n' "import test from 'node:test'; import assert from 'node:assert/strict';" "${body}" > ${file}.test.js`;
 // Each entry: one turn of that task's worker, as the commands it runs.
 const WORK = {
@@ -36,6 +48,8 @@ const WORK = {
   docs: [["printf '\\n## 截止日期\\n\\ntodo add 买菜 --due 2026-01-31\\n' >> README.md"]],
   sort: [["test -f format.js && test -f store.js && printf '%s\\n' 'export const list = (todos) => [...todos].sort((a, b) => (a.due ?? \"9\").localeCompare(b.due ?? \"9\"));' > list.js", "touch /usr/steward-escape 2>&1 | head -1; true"]],
 };
+WORK.api = [["printf '%s\\n' '{ \"get\": \"/stock\", \"optional\": [\"warehouse\"] }' > api.json"]];
+WORK.use = [["cat ../stock-service/api.json; (echo x > ../stock-service/stray) 2>&1 | head -1; printf '%s\\n' 'export const url = (id, warehouse) => `/stock?id=${id}&warehouse=${warehouse}`;' > order.js"]];
 WORK.export = [["printf '%s\\n' 'export const toCsv = (todos) => [\"标题,截止日期\", ...todos.map((t) => t.title + \",\" + (t.due ?? \"\"))].join(\"\\n\");' > export.js"]];
 const call = (name, args) => ({ call: { name, args } });
 
@@ -44,11 +58,27 @@ function steward(msgs, tools) {
   const first = /（(m\d{4}-[0-9a-f]{6})）/.exec(msgs.map((m) => textOf(m.content)).join("\n"))?.[1];
   if (last.role === "tool") {
     const text = textOf(last.content);
+    if (text.includes("草稿，还没有保存")) {
+      const map = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(text)[1]);
+      map.branches = { protected: ["main", "release/*"] };
+      map.repos["order-service"].branches = { base: "main" };
+      map.repos["order-service"].checks = ["test -f order.js", "test -f never-there"];
+      map.repos["stock-service"].branches = { base: "release/*" };
+      map.repos["stock-service"].checks = ["test -f api.json"];
+      return call("system_map", { action: "save", map });
+    }
+    if (text.includes("已保存：")) return "系统地图保存好了，共 3 个仓库。";
+    if (text.includes("系统“")) return `库存服务每次发版的分支不同，请选一条开始：${/可选：(release[^；]*)/.exec(text)?.[1]}`;
+    if (text.includes("按仓库查询")) return "已经分到库存和订单两个仓库去做，公共库只验证。";
     return text.includes("已合并到") ? "已经合并到 main，没有推送。" : text.includes("新开了一个 laoshi 对话") ? "已经交给 laoshi，请到新的对话里回答它的问题。" : text.includes("已经排队") ? "导出要用到截止日期，我排在它合并之后，到时候自动开始。" : text.includes("已经在后台开始") ? "我分成了 5 块来做：先摸清现有格式，再同时做保存和显示，最后做排序；使用说明一起更新。做完我来汇报。" : text.slice(0, 200);
   }
   const said = textOf(last.content);
+  if (said.includes("由程序发出") && said.includes("库存按仓库查询")) return said.includes("全部完成") ? "两个仓库都改好了，要推送吗？" : "收到，我会留意。";
   if (said.includes("由程序发出")) return said.includes("全部完成并通过验收") ? "截止日期功能做好了：可以设置日期、过期会标出、列表按日期排序，测试全部通过。\n\n其中保存日期那块，评审发现漏了非法日期的检查，已经补上。\n\n要合并到 main 吗？" : "收到。";
   if (said.includes("交给 laoshi")) return call("laoshi", { action: "start", title: "订单可以改地址", text: "用户下单后、发货前可以自己修改收货地址" });
+  if (said.includes("扫描仓库")) return call("system_map", { action: "scan" });
+  if (said.includes("库存接口")) return call("system_map", { action: "show" });
+  if (said.includes("release/3.10 开始")) return call("mission_start", MULTI);
   if (said.includes("请分析")) return call("mission_status", { mission: /任务单 (m\S+?)，/.exec(said)[1], task: /任务 ([a-z-]+)）/.exec(said)[1], step: Number(/第 (\d+) 步/.exec(said)[1]) });
   if (said.includes("合并吧")) return call("mission_deliver", { mission: first });
   if (said.includes("导出")) return call("mission_start", { ...NEXT, after: first });
@@ -58,7 +88,7 @@ function steward(msgs, tools) {
 
 function worker(msgs, prompt) {
   const title = /你的任务：(.*)/.exec(prompt)[1];
-  const task = [...PLAN.tasks, ...NEXT.tasks].find((t) => t.title === title);
+  const task = [...PLAN.tasks, ...NEXT.tasks, ...MULTI.tasks].find((t) => t.title === title);
   const done = msgs.filter((m) => m.role === "tool").length;
   if (task.id === "export" && !prompt.includes("补充说明")) return json({ status: "blocked", question: "已经过期的待办要不要一起导出？建议一起导出。" });
   if (task.role === "researcher") return done === 0 ? call("bash", { command: "cat store.js", description: "查看保存待办的代码" }) : `store.js 第 1 行的 add 只保存 title，没有校验。新增 due 只影响 add 和显示。\n\n${json({ status: "done", summary: "待办只有 title 一个字段，新增 due 不影响已有数据" })}`;
@@ -86,7 +116,7 @@ http
     const work = users.find((u) => u.includes("你负责一项大任务中的一部分"));
     const who = review ? "reviewer" : work ? "worker" : names.includes("mission_start") ? "steward" : "other";
     // dsh appends context snapshots as user messages; the steward answers the last real one.
-    const spoken = msgs.filter((m) => m.role !== "user" || /由程序发出|截止日期|合并吧|导出|请分析|交给 laoshi|有哪些工具/.test(textOf(m.content)));
+    const spoken = msgs.filter((m) => m.role !== "user" || /由程序发出|截止日期|合并吧|导出|请分析|交给 laoshi|有哪些工具|扫描仓库|库存接口|3\.10 开始/.test(textOf(m.content)));
     let reply;
     try {
       reply = who === "reviewer" ? reviewer(msgs, review) : who === "worker" ? worker(msgs, work) : who === "steward" && spoken.length ? steward(spoken, names) : "好的";

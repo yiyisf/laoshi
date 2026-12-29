@@ -71,3 +71,19 @@ export function setup(work, config = {}, home = path.join(root, `home${++seq}`))
 export const T = (id, extra = {}) => ({ id, title: `任务 ${id}`, brief: "把这件事情完整地做好，不要遗漏", acceptance: ["做好了"], review: false, ...extra });
 export const start = (engine, directory, tasks, extra = {}) => engine.start({ sessionId: "s1", directory, title: "测试", goal: "把测试跑通", tasks, ...extra });
 export const settled = (engine, m, ...status) => until(() => status.includes(m.status) && !engine.live.size, () => `mission ${status}, is ${m.status}: ${JSON.stringify(m.tasks.map((t) => [t.id, t.status, t.phase, t.problem?.text]))}`);
+
+/** Repositories side by side, each with a remote of its own: { dir, <name>: checkout, remotes }. */
+export function system(repos) {
+  const dir = fresh("system");
+  const out = { dir, remotes: {} };
+  for (const [name, files] of Object.entries(repos)) {
+    out[name] = path.join(dir, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.renameSync(repo(files), out[name]);
+    out.remotes[name] = path.join(root, `${path.basename(dir)}-${name}.git`);
+    execFileSync("git", ["clone", "-q", "--bare", out[name], out.remotes[name]], { stdio: "ignore" });
+    sh(out[name], "remote", "add", "origin", out.remotes[name]);
+    sh(out[name], "fetch", "-q");
+  }
+  return out;
+}

@@ -112,11 +112,12 @@ window.__ModuleLoader__.load({
 
     // ---- words
 
-    const MISSION = { queued: "排队中", delivering: "正在合并", running: "进行中", paused: "已暂停", attention: "需要处理", ready: "等待合并", finished: "已完成", delivered: "已合并", cancelled: "已取消" };
+    const MISSION = { queued: "排队中", delivering: "正在合并", running: "进行中", paused: "已暂停", attention: "需要处理", ready: "等待合并", merging: "已推送，等合并", finished: "已完成", delivered: "已合并", cancelled: "已取消" };
     const PHASES = [["work", "执行"], ["check", "检查"], ["review", "评审"], ["merge", "合并"]];
     const STEP = { check: "检查", merge: "合入" };
     const KIND = { first: "", resume: "续做", rework: "返工", answer: "答复后继续", conflict: "解决冲突", review: "" };
-    const tone = (s) => ({ running: "run", delivering: "run", ready: "ok", finished: "ok", delivered: "ok", done: "ok", attention: "bad", blocked: "bad", paused: "warn" })[s] ?? "idle";
+    const tone = (s) => ({ running: "run", delivering: "run", ready: "ok", merging: "warn", finished: "ok", delivered: "ok", done: "ok", attention: "bad", blocked: "bad", paused: "warn" })[s] ?? "idle";
+    const statusName = (m) => (m.repos && { ready: "等待交付", delivering: "正在交付" }[m.status]) || MISSION[m.status];
     const phaseName = (p) => PHASES.find(([k]) => k === p)?.[1] ?? "收尾";
     const span = (from, to) => {
       const s = Math.max(0, Math.round((to - (typeof from === "number" ? from : Date.parse(from))) / 1000));
@@ -124,7 +125,7 @@ window.__ModuleLoader__.load({
     };
     const amount = (n) => (n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)} 万` : String(n));
     const clock = (iso) => new Date(iso).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-    const isOpen = (m) => ["queued", "running", "paused", "attention", "ready", "delivering"].includes(m.status);
+    const isOpen = (m) => ["queued", "running", "paused", "attention", "ready", "delivering", "merging"].includes(m.status);
     const ago = (iso) => {
       const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
       return s < 60 ? "刚刚" : s < 3600 ? `${Math.floor(s / 60)} 分钟前` : s < 86400 ? `${Math.floor(s / 3600)} 小时前` : `${Math.floor(s / 86400)} 天前`;
@@ -211,7 +212,7 @@ window.__ModuleLoader__.load({
             },
               h("span", { className: "stw-node-head" }, h(Mark, { status: t.status }), h("b", { title: t.title }, t.title), t.round > 0 && t.status !== "done" && h("em", null, `第 ${t.round + 1} 轮`)),
               h("span", { className: "stw-node-line", title: taskLine(t) }, taskLine(t)),
-              h("span", { className: "stw-node-foot" }, t.writes ? h(Steps, { t }) : h("span", null, "只读"), h("span", null, t.status === "running" && t.phase !== "done" ? phaseName(t.phase) : t.stat ? `+${t.stat.add} −${t.stat.del}` : "")),
+              h("span", { className: "stw-node-foot" }, t.writes ? h(Steps, { t }) : h("span", null, "只读"), t.repo && h("span", { className: "stw-repo", title: `仓库 ${t.repo}` }, t.repo), h("span", null, t.status === "running" && t.phase !== "done" ? phaseName(t.phase) : t.stat ? `+${t.stat.add} −${t.stat.del}` : "")),
             ))));
     }
 
@@ -260,8 +261,8 @@ window.__ModuleLoader__.load({
         return { file, state, body, add: body.filter((l) => l[0] === "+").length, del: body.filter((l) => l[0] === "-").length };
       });
     }
-    function Diff({ m, t }) {
-      const { data, error } = useRead("diff", { mission: m.id, task: t?.id, at: t ? t.phase : m.stat?.add });
+    function Diff({ m, t, repo }) {
+      const { data, error } = useRead("diff", { mission: m.id, task: t?.id, repo, at: t ? t.phase : m.stat?.add });
       const files = useMemo(() => (data ? parseDiff(data.text) : []), [data]);
       if (!data) return h(Loading, { error });
       if (!files.length) return h("p", { className: "stw-none" }, "没有改动");
@@ -347,7 +348,52 @@ window.__ModuleLoader__.load({
     const PRIORITY = { high: "高优先级", normal: "普通", low: "低优先级" };
     function Deliver({ m }) {
       const { busy, error, run } = useAct();
+      if (m.repos) {
+        const left = m.repos.filter((r) => r.stat?.files && r.delivery?.state !== "merged");
+        const push = left.some((r) => r.deliver === "push");
+        return h(React.Fragment, null, h(Sure, { kind: "primary", disabled: busy || m.status === "delivering", ask: `确认${push ? "推送" : "合并"} ${left.length} 个仓库？`, title: left.map((r) => `${r.name} → ${r.base}`).join("，"), onSure: () => run(() => act("deliver", m.id)) }, busy || m.status === "delivering" ? "正在交付…" : push ? "推送，准备合并" : "合并到本地"), h(Oops, { text: error }));
+      }
       return h(React.Fragment, null, h(Sure, { kind: "primary", disabled: busy || m.status === "delivering", ask: `确认合并到 ${m.baseBranch ?? "你的分支"}？`, title: "不会推送", onSure: () => run(() => act("deliver", m.id)) }, busy || m.status === "delivering" ? "正在合并…" : "合并"), h(Oops, { text: error }));
+    }
+
+    /** One row for each repository of the change, in the order they go out: where it stands, and what is missing. */
+    function Repos({ m, onDiff }) {
+      const { busy, error, run } = useAct();
+      const cell = (status, words, title) => h("span", { className: "stw-row", title }, h(Mark, { status, size: 14 }), h("span", null, words));
+      const work = (r) => {
+        const tasks = m.tasks.filter((t) => t.repo === r.name && t.status !== "cancelled");
+        const done = tasks.filter((t) => t.status === "done").length;
+        if (!tasks.length) return cell("cancelled", "不改，只验证");
+        return cell(tasks.some((t) => t.status === "blocked") ? "blocked" : done === tasks.length ? "done" : tasks.some((t) => t.status === "running") ? "running" : "waiting", `${done}/${tasks.length} 项`);
+      };
+      const checks = (r) => {
+        const broken = r.baseline.map((c) => `${c.command} ${c.cannot ? "在这台机器上不能运行" : "改动之前就没通过"}`).join("\n");
+        if (!r.configured) return cell("cancelled", "没有配置");
+        if (!r.checks.length) return broken ? cell("blocked", "试跑有问题", broken) : cell("waiting", "还没运行");
+        const bad = r.checks.filter((c) => !c.ok && !c.before);
+        const old = r.checks.filter((c) => c.before);
+        return bad.length ? cell("blocked", "没通过", bad.map((c) => c.command).join("\n")) : old.length ? cell("cancelled", `${old.length} 条改动前就没通过`, old.map((c) => c.command).join("\n")) : cell("done", "通过");
+      };
+      const out = (r) => {
+        if (r.delivery?.state === "merged") return cell("done", `已合并到 ${r.base}`);
+        if (r.delivery?.state === "pushed") return h("span", { className: "stw-row" }, h(Mark, { status: "waiting", size: 14 }), h("span", null, `已推送，等合并到 ${r.base}`),
+          r.delivery.url && h("a", { href: r.delivery.url, target: "_blank", rel: "noreferrer noopener" }, "去合并"),
+          m.status === "merging" && h(Sure, { disabled: busy, ask: "确定已经合并？", title: "程序核对不出来时才需要", onSure: () => run(() => act("markMerged", m.id, { repo: r.name })) }, "标记为已合并"));
+        return r.stat && !r.stat.files ? cell("cancelled", "没有改动") : cell("waiting", `${r.deliver === "push" ? "推送后合并" : "合并"}到 ${r.base}`);
+      };
+      return h("div", { className: "stw-repos" },
+        h("table", null,
+          h("thead", null, h("tr", null, ["仓库", "从哪开始", "实现", "检查", "改动", "交付"].map((x) => h("th", { key: x, scope: "col" }, x)))),
+          h("tbody", null, m.repos.map((r) => h("tr", { key: r.name },
+            h("th", { scope: "row", title: r.role }, r.name),
+            h("td", { title: r.notes.join("\n") }, r.base, r.baseCommit && h("small", null, ` ${r.baseCommit.slice(0, 8)}`), r.notes.length > 0 && h("em", null, " 有提示")),
+            h("td", null, work(r)), h("td", null, checks(r)),
+            h("td", null, r.stat?.files ? h("button", { type: "button", className: "stw-link", onClick: () => onDiff(r.name), "aria-label": `查看 ${r.name} 的改动` }, `${r.stat.files} 个文件 +${r.stat.add} −${r.stat.del}`) : "—"),
+            h("td", null, out(r)))))),
+        h("p", { className: "stw-row" }, h("span", null, "工作分支 ", h("code", null, m.workBranch)), h("span", { className: "stw-gap" }),
+          m.status === "merging" && h("small", null, m.lastChecked ? `${m.lastChecked.error ? `核对出错：${m.lastChecked.error.slice(0, 200)}` : `${ago(m.lastChecked.at)}核对过`}` : "每 5 分钟核对一次"),
+          m.status === "merging" && h(Btn, { disabled: busy, onClick: () => run(() => act("merged", m.id)) }, busy ? "正在核对…" : "现在核对")),
+        h(Oops, { text: error }));
     }
 
     function Actions({ m, nav, show }) {
@@ -356,17 +402,17 @@ window.__ModuleLoader__.load({
       const on = (action, more) => () => run(() => act(action, m.id, more));
       return h("div", { className: "stw-actions" },
         h(Oops, { text: error }),
-        isOpen(m) && m.status !== "ready" && h("select", { "aria-label": "优先级", value: m.priority, disabled: busy, onChange: (e) => on("priority", { value: e.target.value })() }, Object.entries(PRIORITY).map(([k, v]) => h("option", { key: k, value: k }, v))),
+        isOpen(m) && !["ready", "merging"].includes(m.status) && h("select", { "aria-label": "优先级", value: m.priority, disabled: busy, onChange: (e) => on("priority", { value: e.target.value })() }, Object.entries(PRIORITY).map(([k, v]) => h("option", { key: k, value: k }, v))),
         m.status === "running" && h(Btn, { disabled: busy, onClick: on("pause"), title: "正在做的一步做完后停下" }, "暂停"),
         m.status === "paused" && h(Btn, { disabled: busy, onClick: on("resume") }, "继续"),
         m.status === "queued" && h(Btn, { disabled: busy, onClick: on("resume"), title: "不等前一份了" }, "现在就开始"),
         m.hasDiff && h(Btn, { onClick: () => show({ kind: "diff" }) }, "查看改动"),
         over && h(Btn, { onClick: () => show({ kind: "recap" }) }, "复盘"),
-        isOpen(m) && m.status !== "delivering" && h(Sure, { disabled: busy, ask: m.status === "ready" ? "确定不合并？分支会留着" : "确定停掉？", onSure: on("cancel") }, m.status === "ready" ? "放弃" : "停掉"),
+        isOpen(m) && m.status !== "delivering" && h(Sure, { disabled: busy, ask: m.status === "ready" ? "确定不合并？分支会留着" : m.status === "merging" ? "确定结束？已经推送的不会撤回" : "确定停掉？", onSure: on("cancel") }, m.status === "ready" ? "放弃" : m.status === "merging" ? "不再跟踪" : "停掉"),
         over && !m.archivedAt && h(Btn, { disabled: busy, onClick: on("archive") }, "归档"),
         m.archivedAt && h(Btn, { disabled: busy, onClick: on("unarchive") }, "移出归档"),
         m.archivedAt && h(Sure, { disabled: busy, ask: "确定删除？不能恢复", title: "只删除这份记录，代码和提交不受影响", onSure: () => run(() => act("remove", m.id).then(() => go({ tab: "archive" }))) }, "删除记录"),
-        h(Btn, { kind: m.status === "ready" ? "" : "primary", onClick: () => nav.chat(m.sessionId) }, "和总管说"),
+        h(Btn, { kind: ["ready", "merging"].includes(m.status) ? "" : "primary", onClick: () => nav.chat(m.sessionId) }, "和总管说"),
         ["ready", "delivering"].includes(m.status) && h(Deliver, { m }));
     }
 
@@ -400,16 +446,19 @@ window.__ModuleLoader__.load({
       return h("div", { className: "stw-main" },
         h("header", { className: "stw-head" },
           h(Back, { onClick: () => go({ tab: m.archivedAt ? "archive" : "overview" }) }, m.archivedAt ? "归档" : "总览"),
-          h("div", { className: "stw-title" }, h("h2", null, m.title), h(Badge, { status: m.status }, MISSION[m.status]), h("span", { className: "stw-gap" }), h(Actions, { key: m.id, m, nav, show })),
+          h("div", { className: "stw-title" }, h("h2", null, m.title), h(Badge, { status: m.status }, statusName(m)), h("span", { className: "stw-gap" }), h(Actions, { key: m.id, m, nav, show })),
           h("p", null, m.goal), h(Progress, { m }), h("div", { className: "stw-facts" }, facts.map((f) => h("span", { key: f }, f)))),
         m.status === "queued" && !m.problem && note("idle", `排队中：“${m.afterTitle ?? m.after}”合并后自动开始。`),
         m.overBudget && m.status === "paused" && note("warn", "用量超过上限，已经暂停。", " 点“继续”会再给一份同样的额度。"),
         m.problem && note("bad", m.problem, m.checks.filter((c) => !c.ok).map((c) => h("pre", { key: c.command, className: "stw-pre" }, c.tail))),
-        m.status === "ready" && note("ok", "全部通过验收，还没有合并。", ` 点“合并”，或者告诉总管“合并”。${m.baseBranch ?? "你的分支"} 上如果有了新提交，会先合到一起重新检查。`),
+        m.repos && m.status === "ready" && note("ok", "全部完成，还没有交付。", ` ${[m.repos.some((r) => !r.configured || r.checks.some((c) => c.before)) ? "有的仓库没有配置检查，或检查在改动前就没通过，见下表" : "各仓库的检查都已通过", m.jointChecks ? "联合检查已通过" : "没有配置联合检查，几个仓库还没有连起来验证过"].join("；")}。交付前会先核对每个仓库能不能推送，有一个不能，就一个都不动。`),
+        m.repos && m.status === "merging" && note("warn", "已经推送，等你合并。", " 请按下面的顺序在代码平台上合并，全部合并后这份任务单自动结束。"),
+        !m.repos && m.status === "ready" && note("ok", "全部通过验收，还没有合并。", ` 点“合并”，或者告诉总管“合并”。${m.baseBranch ?? "你的分支"} 上如果有了新提交，会先合到一起重新检查。`),
         m.overlaps?.length > 0 && note("warn", `和${m.overlaps.map((o) => `“${o.title}”`).join("、")}改了同样的文件：`, ` ${[...new Set(m.overlaps.flatMap((o) => o.files))].slice(0, 5).join("、")}。后合并的那份会自动处理差异。`),
+        m.repos && h(Repos, { m, onDiff: (repo) => show({ kind: "diff", repo }) }),
         h("div", { className: "stw-body" },
           h(Graph, { m, selected: t?.id, onSelect: (id) => show(id ? { kind: "task", id } : null) }),
-          panel?.kind === "diff" && h("aside", { className: "stw-detail stw-wide", "aria-label": "改动" }, h("header", null, t ? h(Back, { onClick: () => show({ kind: "task", id: t.id }) }, t.title) : h("h3", null, "全部改动"), h("span", { className: "stw-gap" }), h(Close, { onClick: close })), h(Diff, { m, t })),
+          panel?.kind === "diff" && h("aside", { className: "stw-detail stw-wide", "aria-label": "改动" }, h("header", null, t ? h(Back, { onClick: () => show({ kind: "task", id: t.id }) }, t.title) : h("h3", null, panel.repo ? `${panel.repo} 的改动` : "全部改动"), h("span", { className: "stw-gap" }), h(Close, { onClick: close })), h(Diff, { key: panel.repo, m, t, repo: panel.repo })),
           panel?.kind === "recap" && h(Recap, { m, onClose: close }),
           t && panel.kind === "task" && h(Detail, { key: t.id, m, t, names, now, nav, onClose: close, onStep: (step) => show({ kind: "step", id: t.id, step }), onDiff: () => show({ kind: "diff", id: t.id }) }),
           t && panel.kind === "step" && t.attempts[panel.step] && h(Step, { key: `${t.id}${panel.step}`, m, t, index: panel.step, names, nav, onClose: close, onBack: () => show({ kind: "task", id: t.id }) })),
@@ -432,7 +481,8 @@ window.__ModuleLoader__.load({
           for (const a of t.approvals) items.push({ key: `a${a.id}`, tone: "warn", m, what: "等你批准一项操作", title: t.title, text: a.text, act: (nav) => h(Btn, { kind: "primary", onClick: () => nav.agent(m, t.childId) }, "去批准") });
           if (t.status === "blocked" && isOpen(m)) items.push({ key: `t${m.id}${t.id}`, tone: "bad", m, task: t.id, what: t.problem?.asks ? "执行者需要一个决定" : "任务卡住了", title: t.title, text: t.problem?.text, act: () => h(Answer, { m, t }) });
         }
-        if (m.status === "ready") items.push({ key: `r${m.id}`, tone: "ok", m, what: "做完了，等你合并", title: m.title, text: `${m.stat.files} 个文件 +${m.stat.add} −${m.stat.del}，检查和评审都已通过`, act: () => h(React.Fragment, null, h(Btn, { onClick: () => go({ id: m.id }) }, "先看看"), h(Deliver, { m })) });
+        if (m.status === "ready") items.push({ key: `r${m.id}`, tone: "ok", m, what: m.repos ? `做完了，等你交付 ${m.repos.filter((r) => r.stat?.files).length} 个仓库` : "做完了，等你合并", title: m.title, text: `${m.stat.files} 个文件 +${m.stat.add} −${m.stat.del}${m.repos ? "" : "，检查和评审都已通过"}`, act: () => h(React.Fragment, null, h(Btn, { onClick: () => go({ id: m.id }) }, "先看看"), h(Deliver, { m })) });
+        if (m.status === "merging") items.push({ key: `g${m.id}`, tone: "warn", m, what: "已推送，等你在代码平台上合并", title: m.title, text: m.repos.filter((r) => r.delivery?.state === "pushed").map((r) => `${r.name} → ${r.base}`).join("\n"), act: () => h(Btn, { onClick: () => go({ id: m.id }) }, "看顺序") });
         if (m.status === "attention" || (m.status === "queued" && m.problem)) items.push({ key: `p${m.id}`, tone: "bad", m, what: "需要处理", title: m.title, text: m.problem, act: (nav) => h(Btn, { kind: "primary", onClick: () => nav.chat(m.sessionId) }, "和总管说") });
         if (m.overBudget && m.status === "paused") items.push({ key: `b${m.id}`, tone: "warn", m, what: "用量超过上限，已暂停", title: m.title, text: `已用 ${amount(m.tokens)} token，完成 ${m.done}/${m.total}`, act: () => h(Btn, { kind: "primary", onClick: () => act("resume", m.id) }, "再给一份额度") });
       }
@@ -466,7 +516,7 @@ window.__ModuleLoader__.load({
     function MissionTile({ m }) {
       const working = m.tasks.filter((t) => t.status === "running");
       return h("button", { type: "button", className: `stw-tile stw-${tone(m.status)}`, onClick: () => go({ id: m.id }) },
-        h("span", { className: "stw-row" }, m.priority === "high" && h("em", null, "优先"), h("b", null, m.title), h(Badge, { status: m.status }, MISSION[m.status])),
+        h("span", { className: "stw-row" }, m.priority === "high" && h("em", null, "优先"), h("b", null, m.title), h(Badge, { status: m.status }, statusName(m))),
         h(Progress, { m }),
         h("ul", null, (working.length ? working.slice(0, 3) : m.tasks.filter((t) => t.status === "blocked").slice(0, 3)).map((t) => h("li", { key: t.id }, h(Mark, { status: t.status, size: 14 }), h("b", null, t.title), h("span", null, taskLine(t)))),
           !working.length && m.status === "queued" && h("li", null, h("span", null, `等“${m.afterTitle ?? m.after}”合并后开始`)), working.length > 3 && h("li", null, h("span", null, `另有 ${working.length - 3} 项同时进行`))),
@@ -490,7 +540,7 @@ window.__ModuleLoader__.load({
       const reqs = { ...laoshi, items: laoshi.items.filter((r) => has(r.project, r.title, r.stage)) };
       const inbox = inboxOf(missions, reqs);
       const rank = { high: 0, normal: 1, low: 2 };
-      const active = missions.filter((m) => isOpen(m) && m.status !== "ready").sort((a, b) => rank[a.priority] - rank[b.priority]);
+      const active = missions.filter((m) => isOpen(m) && !["ready", "merging"].includes(m.status)).sort((a, b) => rank[a.priority] - rank[b.priority]);
       const over = missions.filter((m) => !isOpen(m));
       const others = reqs.items.filter((r) => !r.attention);
       const aligning = project || query ? [] : laoshi.handoffs;
@@ -621,7 +671,7 @@ window.__ModuleLoader__.load({
     // ---- in the chat
 
     // The steward's calls, in plain words. dsh folds these rows away once the turn ends.
-    const CALLS = { mission_start: ["正在安排任务…", "安排了任务"], mission_status: ["正在查看进展…", "查看了进展"], mission_update: ["正在调整任务…", "调整了任务"], mission_deliver: ["正在合并…", "处理了合并"], mission_search: ["正在查以前的任务…", "查了以前的任务"], laoshi: ["正在和 laoshi 沟通…", "和 laoshi 沟通了"] };
+    const CALLS = { system_map: ["正在看有哪些仓库…", "看了系统地图"], mission_start: ["正在安排任务…", "安排了任务"], mission_status: ["正在查看进展…", "查看了进展"], mission_update: ["正在调整任务…", "调整了任务"], mission_deliver: ["正在合并…", "处理了合并"], mission_search: ["正在查以前的任务…", "查了以前的任务"], laoshi: ["正在和 laoshi 沟通…", "和 laoshi 沟通了"] };
     const makeRow = ([doing, did]) =>
       function CallRow({ phase, block }) {
         return h("div", { className: "stw stw-line" }, h("style", null, CSS), h(StewardIcon, null), phase !== "result" ? doing : block?.isError ? "这次没有成功，总管会调整" : did);
@@ -658,7 +708,7 @@ window.__ModuleLoader__.load({
         if (kept) return h("div", { className: "stw stw-card" }, h("style", null, CSS), h("button", { type: "button", className: "stw-card-head", onClick: () => nav.page(kept.id) }, h(StewardIcon, null), h("b", null, kept.title), h(Badge, { status: kept.status }, MISSION[kept.status]), h("span", { className: "stw-gap" }), h("small", null, "已归档")));
         if (!m) return null;
         return h("div", { className: "stw stw-card" }, h("style", null, CSS),
-          h("button", { type: "button", className: "stw-card-head", onClick: () => nav.page(m.id) }, h(StewardIcon, null), h("b", null, m.title), h(Badge, { status: m.status }, MISSION[m.status]), h("span", { className: "stw-gap" }), h("small", null, `${m.done}/${m.total}`), h(Svg, { size: 14 }, h("path", { d: "M6 3.5L10.5 8 6 12.5" }))),
+          h("button", { type: "button", className: "stw-card-head", onClick: () => nav.page(m.id) }, h(StewardIcon, null), h("b", null, m.title), h(Badge, { status: m.status }, statusName(m)), h("span", { className: "stw-gap" }), h("small", null, `${m.done}/${m.total}`), h(Svg, { size: 14 }, h("path", { d: "M6 3.5L10.5 8 6 12.5" }))),
           h(Progress, { m }),
           h("ul", null, m.tasks.map((t) => h("li", { key: t.id, className: `stw-is-${t.status}` }, h(Mark, { status: t.status, size: 14 }), h("b", null, t.title), h("span", { title: taskLine(t) }, taskLine(t))))));
       };
@@ -674,7 +724,8 @@ window.__ModuleLoader__.load({
           const stuck = m.tasks.filter((t) => t.status === "blocked");
           const now = m.tasks.filter((t) => t.status === "running");
           const text = ask ? `“${ask.title}”${taskLine(ask)}`
-            : m.status === "ready" ? "全部通过验收，等你决定是否合并"
+            : m.status === "ready" ? (m.repos ? "全部完成，等你决定是否交付" : "全部通过验收，等你决定是否合并")
+              : m.status === "merging" ? `已推送，等合并：${m.repos.filter((r) => r.delivery?.state === "pushed").map((r) => r.name).join("、")}`
               : m.status === "attention" ? m.problem
                 : m.status === "queued" ? `排队中，等“${m.afterTitle ?? m.after}”合并后开始`
                 : m.status === "delivering" ? "正在合并"
@@ -716,6 +767,8 @@ window.__ModuleLoader__.load({
 .stw-title{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px}.stw-title h2{font-size:18px;line-height:26px;font-weight:600}
 .stw-facts{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:12px;color:var(--l3);font-variant-numeric:tabular-nums}
 .stw-note{padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--c) 9%,transparent)}.stw-note>b{color:var(--c)}.stw-note p{margin:2px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.stw-repos{flex:none;padding:4px 14px 8px;border:1px solid var(--line);border-radius:12px;overflow-x:auto}.stw-repos table{width:100%;border-collapse:collapse}.stw-repos th,.stw-repos td{padding:7px 12px 7px 0;text-align:left;white-space:nowrap;font-weight:400;border-bottom:1px solid var(--line)}.stw-repos thead th{font-size:12px;color:var(--l3)}.stw-repos tbody th{font-weight:500}.stw-repos p{padding-top:8px;min-height:36px}.stw-repos a{color:var(--run)}.stw-repos em{font-size:12px;color:var(--warn)}
+.stw-repo{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stw-body{flex:1;display:flex;min-height:260px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .stw-canvas{flex:1;min-width:0;display:flex;overflow:auto;background:radial-gradient(circle,color-mix(in srgb,var(--l3) 26%,transparent) 1px,transparent 1px) 0 0/20px 20px}
 .stw-stage{position:relative;flex:none;margin:auto}.stw-edges{position:absolute;inset:0}

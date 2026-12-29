@@ -1,0 +1,96 @@
+// The person's side of `run.mjs --scenario multi`: three repositories with remotes, one change over
+// them, pushed by the steward and merged on "the server" by the person.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { hands } from "./person.mjs";
+
+const git = (cwd, ...a) => execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@localhost", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+function make(dir, name, files, branches = []) {
+  const at = path.join(dir, name);
+  fs.mkdirSync(at, { recursive: true });
+  git(at, "init", "-q", "-b", "main");
+  for (const [f, t] of Object.entries(files)) fs.writeFileSync(path.join(at, f), t);
+  git(at, "add", "-A");
+  git(at, "commit", "-q", "-m", "base");
+  for (const b of branches) git(at, "branch", b);
+  const remote = `${at}.git`.replace(dir, `${dir}-remotes`);
+  execFileSync("git", ["clone", "-q", "--bare", at, remote], { stdio: "ignore" });
+  git(at, "remote", "add", "origin", remote);
+  return { at, remote };
+}
+
+export async function run({ page, shot, until, sleep, check, mission, modelCalls, out }) {
+  const dir = path.join(out, "mall");
+  const pom = (id, dep) => `<project><groupId>com.mall</groupId><artifactId>${id}</artifactId>${dep ? `<dependencies><dependency><groupId>com.mall</groupId><artifactId>${dep}</artifactId></dependency></dependencies>` : ""}</project>\n`;
+  const common = make(dir, "mall-common", { "pom.xml": pom("mall-common") });
+  const stock = make(dir, "stock-service", { "pom.xml": pom("stock-service", "mall-common"), "api.json": '{ "get": "/stock" }\n' }, ["release/3.9", "release/3.10"]);
+  const order = make(dir, "order-service", { "pom.xml": pom("order-service", "mall-common"), "order.js": "export const url = (id) => `/stock?id=${id}`;\n" });
+  const { text, say, open } = hands({ page, until, sleep });
+  const allow = page.getByRole("button", { name: /^允许/ }).first();
+
+  await open(dir);
+  await say("先扫描仓库，看看有哪些");
+  await allow.waitFor({ timeout: 20_000 });
+  const file = path.join(dir, ".laoshi", "system.json");
+  check("地图保存前请用户批准", !fs.existsSync(file));
+  await shot("m1-map");
+  await allow.click();
+  await until(() => fs.existsSync(file), "地图保存");
+  const map = JSON.parse(fs.readFileSync(file, "utf8"));
+  check("地图从构建文件里认出依赖", map.repos["order-service"].consumes?.[0] === "com.mall:mall-common" && Object.keys(map.repos).length === 3);
+  await until(async () => (await text()).includes("共 3 个仓库"), "总管答复");
+
+  await say("库存接口要能按仓库编号查，订单也用上");
+  await until(async () => (await text()).includes("请选一条开始"), "总管问基线");
+  check("动态版本分支按版本号列出，由用户选", /release\/3\.10、release\/3\.9/.test(await text()));
+  await say("从 release/3.10 开始");
+  await until(() => mission()?.repos, "多仓库任务单");
+  await until(async () => (await page.locator(".stw-card li").count()) === 2, "任务卡");
+  await page.locator(".stw-strip").getByRole("button", { name: "查看" }).click();
+  await page.locator(".stw-repos tbody tr").first().waitFor();
+  await sleep(400);
+  await shot("m2-running");
+  await until(() => mission().status === "ready", "全部完成");
+  await sleep(700);
+  await shot("m3-ready");
+  const m = mission();
+  const repo = (n) => m.repos.find((r) => r.name === n);
+  check("每个仓库从各自的分支开始", repo("stock-service").baseBranch === "release/3.10" && repo("order-service").baseBranch === "main");
+  check("旁边的仓库只能读", !fs.existsSync(path.join(repo("stock-service").tree.path, "stray")), m.tasks[1].attempts.map((a) => `${a.role}:${a.outcome}`).join(" "));
+  check("改动前就没通过的检查单独说明，不拦住工作", repo("order-service").lastChecks.some((c) => !c.ok && c.before) && /改动前就没通过/.test(await page.locator(".stw-repos").innerText()));
+  check("联合检查在并排的目录里通过", m.lastChecks?.every((c) => c.ok));
+  check("交付之前仓库和远程都没有变化", [common, stock, order].every((r) => git(r.at, "status", "--porcelain") === "" && git(r.remote, "branch", "--list", "feature/*") === ""));
+  await page.getByRole("button", { name: "查看 stock-service 的改动" }).click();
+  await page.locator(".stw-diff summary").first().waitFor();
+  check("能按仓库看改动", /stock-service\/api\.json/.test(await page.locator(".stw-diff").innerText()) && !/order\.js/.test(await page.locator(".stw-diff").innerText()));
+  await page.locator(".stw-detail").getByRole("button", { name: "关闭" }).click();
+
+  await page.getByRole("button", { name: "推送，准备合并" }).click();
+  await page.getByRole("button", { name: "确认推送 2 个仓库？" }).click();
+  await until(() => mission().status === "merging", "推送");
+  check("只推送有改动的仓库，同一个分支名", git(stock.remote, "branch", "--list", "feature/M-7") !== "" && git(order.remote, "branch", "--list", "feature/M-7") !== "" && git(common.remote, "branch", "--list", "feature/M-7") === "");
+  check("地图里没写的先后，按任务的依赖来", mission().order.indexOf("stock-service") < mission().order.indexOf("order-service"));
+  await sleep(500);
+  await shot("m4-merging");
+  for (const [r, base] of [[stock, "release/3.10"], [order, "main"]]) {
+    const work = path.join(out, `merge-${path.basename(r.at)}`);
+    git(out, "clone", "-q", "-b", base, r.remote, work);
+    git(work, "merge", "-q", "--squash", "origin/feature/M-7");
+    git(work, "commit", "-q", "-m", "squash");
+    git(work, "push", "-q", "origin", `HEAD:${base}`);
+    await page.getByRole("button", { name: "现在核对" }).click();
+    await until(() => mission().repos.find((x) => x.repo === fs.realpathSync(r.at)).delivery.state === "merged", `核对 ${base}`);
+  }
+  await until(() => mission().status === "delivered", "全部合并后结束");
+  check("平台上压缩合并后能核对出来，任务单结束", true);
+  check("没有留下工作区和本地分支", [common, stock, order].every((r) => git(r.at, "worktree", "list").split("\n").length === 1 && git(r.at, "branch", "--list", "feature/*", "steward/*") === ""));
+  await sleep(500);
+  await shot("m5-done");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await sleep(300);
+  await shot("m6-dark");
+  const bad = modelCalls().find((c) => String(c.reply).startsWith("script error"));
+  check("模型脚本没有出错", !bad, bad?.reply);
+}

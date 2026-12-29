@@ -1,6 +1,6 @@
 // What the page and the steward see of a mission. The page gets this as JSON; the steward as text.
 import path from "node:path";
-import { MISSION_STATUS, PHASE, STATUS, tokensOf } from "./engine.mjs";
+import { DELIVERY, MISSION_STATUS, PHASE, STATUS, tokensOf } from "./engine.mjs";
 
 const tokens = (t) => t.attempts.reduce((n, a) => n + (a.tokens ?? 0), 0);
 
@@ -15,7 +15,7 @@ export function missionView(m, { activity, approvals }) {
     const childId = t.status === "running" && last && !last.endedAt ? last.childId : null;
     const act = childId ? activity.get(childId) : null;
     return {
-      id: t.id, title: t.title, brief: t.brief, role: t.role, writes: t.writes, dependsOn: t.dependsOn, acceptance: t.acceptance,
+      id: t.id, title: t.title, repo: t.repo ?? null, brief: t.brief, role: t.role, writes: t.writes, dependsOn: t.dependsOn, acceptance: t.acceptance,
       status: t.status, phase: t.phase, round: t.round, summary: t.summary, problem: t.problem && { text: t.problem.text, asks: t.problem.asks },
       waitingFor: waitingFor(m, t), childId, activity: act ? { text: act.text, count: act.count } : null,
       approvals: childId ? (approvals.get(childId) ?? []) : [],
@@ -25,10 +25,20 @@ export function missionView(m, { activity, approvals }) {
       verdict: t.verdict ?? null, stat: t.stat ?? null, tokens: tokens(t), startedAt: t.startedAt ?? null, endedAt: t.endedAt ?? null,
     };
   });
+  const order = m.order ?? m.repos?.map((r) => r.name);
+  const repos = order?.map((name) => {
+    const r = m.repos.find((x) => x.name === name);
+    return {
+      name, role: r.role ?? "", base: r.baseBranch, baseCommit: r.baseCommit ?? null, deliver: r.deliver || null, remote: r.remote ?? null, notes: r.notes ?? [], dirty: r.dirtyAtStart ?? 0, stat: r.stat ?? null, delivery: r.delivery ?? null,
+      checks: (r.lastChecks ?? []).map(({ command, ok, before, tail }) => ({ command, ok, before: Boolean(before), tail: ok ? "" : tail })), configured: r.checks.length,
+      baseline: (r.baseline ?? []).filter((c) => c.cannot || (!c.ok && r.standing?.includes(c.command))).map(({ command, cannot }) => ({ command, cannot })),
+    };
+  });
   return {
+    repos: repos ?? null, workBranch: m.workBranch ?? null, jointChecks: m.repos ? m.checks.length : 0, lastChecked: m.lastChecked ?? null,
     id: m.id, title: m.title, goal: m.goal, sessionId: m.sessionId, callId: m.callId, status: m.status, kind: m.kind, problem: m.problem ?? null,
     directory: m.directory, project: m.project ?? path.basename(m.directory), priority: m.priority ?? "normal", after: m.after ?? null, archivedAt: m.archivedAt ?? null, overBudget: Boolean(m.overBudget), deliveredCommit: m.deliveredCommit ?? null,
-    hasDiff: Boolean(m.kind === "git" && (m.deliveredCommit || m.stat)), branch: m.branch ?? null, baseBranch: m.baseBranch ?? null, stat: m.stat ?? null, createdAt: m.createdAt, endedAt: m.endedAt ?? null,
+    hasDiff: Boolean(m.kind === "git" && (m.deliveredCommit || m.stat?.files)), branch: m.branch ?? null, baseBranch: m.baseBranch ?? null, stat: m.stat ?? null, createdAt: m.createdAt, endedAt: m.endedAt ?? null,
     checks: (m.lastChecks ?? []).map(({ command, ok, tail }) => ({ command, ok, tail: ok ? "" : tail })),
     done: tasks.filter((t) => t.status === "done").length, total: tasks.filter((t) => t.status !== "cancelled").length,
     tokens: tokensOf(m), tasks, events: m.events.slice(-60),
@@ -43,12 +53,12 @@ export const missionStub = (m) => ({
 
 /** Files that two unmerged missions of one repository both changed: whichever is merged second has work to do. */
 export function overlaps(missions) {
-  const open = missions.filter((m) => m.kind === "git" && ["running", "paused", "attention", "ready"].includes(m.status));
-  const files = new Map(open.map((m) => [m.id, new Set(m.tasks.flatMap((t) => t.files ?? []))]));
+  const open = missions.filter((m) => m.kind === "git" && ["running", "paused", "attention", "ready", "merging"].includes(m.status));
+  const files = new Map(open.map((m) => [m.id, new Map(m.tasks.flatMap((t) => (t.files ?? []).map((f) => [`${m.repos?.find((r) => r.name === t.repo)?.repo ?? m.repo}\n${f}`, t.repo ? `${t.repo}/${f}` : f])))]));
   const out = {};
   for (const a of open) for (const b of open) {
-    if (a === b || a.repo !== b.repo) continue;
-    const both = [...files.get(a.id)].filter((f) => files.get(b.id).has(f));
+    if (a === b) continue;
+    const both = [...files.get(a.id)].filter(([f]) => files.get(b.id).has(f)).map(([, name]) => name);
     if (both.length) (out[a.id] ??= []).push({ id: b.id, title: b.title, files: both.slice(0, 20) });
   }
   return out;
@@ -61,14 +71,41 @@ export function missionText(view) {
   if (view.status === "queued" && view.after) lines.push(`在等任务单 ${view.after} 合并后开始。`);
   if (view.overBudget) lines.push("用量超过上限，等用户决定是否继续。");
   if (view.problem) lines.push(`问题：${view.problem}`);
-  if (view.status === "ready") lines.push(`改动在分支 ${view.branch}，共 ${view.stat.files} 个文件，+${view.stat.add} -${view.stat.del}，还没有合并。`);
+  for (const r of view.repos ?? []) {
+    lines.push(`- 仓库 ${r.name}：${r.base} → ${view.workBranch}${r.stat ? `，${r.stat.files ? `${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}` : "没有改动"}` : ""}${r.delivery ? `，${DELIVERY[r.delivery.state]}${r.delivery.state === "pushed" && r.delivery.url ? `（${r.delivery.url}）` : ""}` : ""}`);
+    for (const c of r.baseline) lines.push(`  \`${c.command}\` ${c.cannot ? "在这台机器上不能运行" : "在改动之前就没通过"}`);
+  }
+  if (view.lastChecked?.error) lines.push(`最近一次核对是否合并时出错：${view.lastChecked.error}`);
+  if (view.status === "ready" && view.repos) lines.push("还没有交付。");
+  else if (view.status === "ready") lines.push(`改动在分支 ${view.branch}，共 ${view.stat.files} 个文件，+${view.stat.add} -${view.stat.del}，还没有合并。`);
   for (const t of view.tasks) {
     const state = t.status === "running" ? `${STATUS.running}，${PHASE[t.phase]}${t.round ? `，第 ${t.round + 1} 轮` : ""}` : t.waitingFor.length ? `等待 ${t.waitingFor.join("、")}` : STATUS[t.status];
-    lines.push(`- ${t.id}｜${t.title}｜${state}${t.approvals.length ? "｜有操作在等用户批准" : ""}`);
+    lines.push(`- ${t.id}｜${t.repo ? `${t.repo}｜` : ""}${t.title}｜${state}${t.approvals.length ? "｜有操作在等用户批准" : ""}`);
     if (t.problem) lines.push(`  ${t.problem.asks ? "需要决定" : "原因"}：${t.problem.text.slice(0, 600)}`);
     else if (t.status === "done" && t.summary) lines.push(`  ${t.summary.slice(0, 300)}`);
     else if (t.activity?.text) lines.push(`  正在：${t.activity.text}`);
   }
+  return lines.join("\n");
+}
+
+/** What delivering would do, in order; for the person to approve. */
+export function deliveryPlan(m) {
+  const out = m.order.map((n) => m.repos.find((r) => r.name === n)).filter((r) => r.stat?.files);
+  return out.map((r, i) => `${i + 1}. ${r.name}：${r.deliver === "push" ? `推送分支 ${r.branch}，之后在代码平台上合并到 ${r.baseBranch}` : `合并到本地的 ${r.baseBranch}，不推送`}（${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}）`).join("\n");
+}
+
+/** The map as the steward reads it: who needs whom, and where work in each repository can start. */
+export function systemText(system, repos, bases) {
+  const users = (r) => repos.filter((o) => o !== r && o.consumes.some((c) => c.id === r.name || r.provides.some((p) => p.id === c.id)));
+  const lines = [system ? `系统“${system.name}”，地图在 ${system.file}` : "还没有系统地图，下面只是目录里现有的仓库。可以用 scan 生成草稿。"];
+  repos.forEach((r, i) => {
+    const b = bases[i];
+    lines.push(`- ${r.name}${r.role ? `（${r.role}）` : ""}：${r.path}`);
+    lines.push(`  ${b.choice ? `从 ${b.choice} 开始${b.exists ? "" : "，但没有找到这条分支"}` : `基线要由用户选定${r.base ? `（规则 ${r.base}）` : ""}，可选：${b.options.join("、") || "没有找到"}`}；现在检出的是 ${b.current ?? "（不在分支上）"}${b.dirty ? `，有 ${b.dirty} 处没提交的改动` : ""}${b.live === false ? "；连不上远程，分支是上次取到的" : ""}`);
+    if (r.provides.length) lines.push(`  提供：${r.provides.map((p) => p.id).join("、")}；使用它的仓库：${users(r).map((u) => (u.consumes.some((c) => c.sure && r.provides.some((p) => p.id === c.id)) ? u.name : `${u.name}（推断）`)).join("、") || "地图里没有"}`);
+    if (r.consumes.length) lines.push(`  用到：${r.consumes.map((c) => `${c.id}${c.sure ? "" : "（推断）"}`).join("、")}`);
+    lines.push(`  检查：${[...r.taskChecks, ...r.checks].map((c) => `\`${c}\``).join("、") || "地图里没有写"}`);
+  });
   return lines.join("\n");
 }
 

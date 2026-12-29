@@ -30,25 +30,28 @@ function cleanEnv() {
   return env;
 }
 
+/** Talking to a remote must neither hang nor open a login window. */
+const REMOTE = { timeout: 90_000, env: { GCM_INTERACTIVE: "never" } };
+
 /** @returns {Promise<{ code: number, out: string, err: string }>} */
-function exec(cwd, args) {
+function exec(cwd, args, { timeout = 0, env = {} } = {}) {
   return new Promise((resolve) => {
-    execFile("git", args, { cwd, env: cleanEnv(), maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile("git", args, { cwd, env: { ...cleanEnv(), ...env }, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, out: String(stdout), err: String(stderr || (error && !stderr ? error.message : "")) });
     });
   });
 }
 
-const SAFE = ["-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "core.quotepath=false"];
+const SAFE = ["-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "core.quotepath=false", "-c", "core.longpaths=true"];
 
 /** `tree` is a repository path, or { path, gitDir } for a worktree the steward created. */
 export function createGit({ noHooksDir }) {
   fs.mkdirSync(noHooksDir, { recursive: true });
 
-  async function raw(tree, args) {
+  async function raw(tree, args, options) {
     const cwd = typeof tree === "string" ? tree : tree.path;
     const where = typeof tree === "string" ? [] : [`--git-dir=${tree.gitDir}`, `--work-tree=${tree.path}`];
-    return exec(cwd, [...where, ...SAFE, "-c", `core.hooksPath=${noHooksDir}`, ...args]);
+    return exec(cwd, [...where, ...SAFE, "-c", `core.hooksPath=${noHooksDir}`, ...args], options);
   }
   async function git(tree, ...args) {
     const r = await raw(tree, args);
@@ -89,6 +92,13 @@ export function createGit({ noHooksDir }) {
       return { path: dir, gitDir };
     },
 
+    /** A worktree of one commit, on no branch: to run something on, then remove. */
+    async addDetached(repo, dir, commit) {
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      await git(repo, "worktree", "add", "--detach", dir, commit);
+      return { path: dir, gitDir: path.resolve(dir, (await exec(dir, ["rev-parse", "--absolute-git-dir"])).out.trim()) };
+    },
+
     async removeWorktree(repo, tree, links = []) {
       // Links first, by themselves: nothing may walk through them into the person's checkout.
       for (const link of links) {
@@ -113,8 +123,8 @@ export function createGit({ noHooksDir }) {
     },
 
     /** Drop whatever is not committed: what a check or a reviewer left behind. */
-    async discard(tree, links = []) {
-      await git(tree, "reset", "-q", "--hard");
+    async discard(tree, links = [], to = "HEAD") {
+      await git(tree, "reset", "-q", "--hard", to);
       await git(tree, "clean", "-fdq", ...links.flatMap((l) => ["-e", `/${l}`]));
     },
 
@@ -144,8 +154,8 @@ export function createGit({ noHooksDir }) {
     },
 
     /** The change as text, without running any diff program the person's git may name. */
-    async diffText(tree, from, to) {
-      const out = await git(tree, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", from, ...(to ? [to] : []), "--");
+    async diffText(tree, from, to, prefix = "") {
+      const out = await git(tree, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", ...(prefix ? [`--src-prefix=a/${prefix}/`, `--dst-prefix=b/${prefix}/`] : []), from, ...(to ? [to] : []), "--");
       return { text: out.slice(0, 600_000), truncated: out.length > 600_000 };
     },
 
@@ -153,9 +163,64 @@ export function createGit({ noHooksDir }) {
     async deleteMerged(repo, branch) {
       return (await raw(repo, ["branch", "-d", branch])).code === 0;
     },
+    /** Delete a branch this program made, once `kept` holds everything on it. */
+    async dropBranch(repo, branch, kept) {
+      if (!kept || !(await api.isAncestor(repo, `refs/heads/${branch}`, kept))) return false;
+      return (await raw(repo, ["branch", "-D", "--", branch])).code === 0;
+    },
+    /** Whether anything in the tree differs from its last commit. */
+    async changes(tree, links = []) {
+      return Boolean(await git(tree, "status", "--porcelain", "--untracked-files=normal", "--", ".", ...links.map((l) => `:(exclude)${l}`)));
+    },
     async isAncestor(repo, a, b) {
       return (await raw(repo, ["merge-base", "--is-ancestor", a, b])).code === 0;
     },
+
+    // ---- branches here and on the remote
+
+    /** The commit a ref names, or null. */
+    async resolve(repo, ref) {
+      const r = await raw(repo, ["rev-parse", "--verify", "-q", "--end-of-options", `${ref}^{commit}`]);
+      return r.code === 0 ? r.out.trim() : null;
+    },
+    validBranch: async (repo, name) => !name.startsWith("-") && (await raw(repo, ["check-ref-format", `refs/heads/${name}`])).code === 0,
+    /** The remote work is shared through: origin, or the only one there is. */
+    async remoteOf(repo) {
+      const names = (await git(repo, "remote")).split("\n").filter(Boolean);
+      return names.includes("origin") ? "origin" : names.length === 1 ? names[0] : null;
+    },
+    remoteUrl: async (repo, remote) => (await raw(repo, ["remote", "get-url", remote])).out.trim().replace(/\/\/[^/@]*@/, "//"),
+    /** Branch names on the remote as it is now; from the last fetch when it cannot be reached. */
+    async remoteBranches(repo, remote) {
+      const r = await raw(repo, ["ls-remote", "--heads", remote], REMOTE);
+      if (r.code === 0) return { live: true, names: r.out.split("\n").map((l) => l.split("\trefs/heads/")[1]?.trim()).filter(Boolean) };
+      const known = await git(repo, "for-each-ref", "--format=%(refname)", `refs/remotes/${remote}/`);
+      const at = `refs/remotes/${remote}/`;
+      return { live: false, error: r.err.trim().slice(-300), names: known.split("\n").map((l) => l.slice(at.length)).filter((n) => n && n !== "HEAD") };
+    },
+    localBranches: async (repo) => (await git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/")).split("\n").filter(Boolean),
+    /** Update one remote-tracking branch; the person's own branches are not touched. */
+    async fetch(repo, remote, branch) {
+      const r = await raw(repo, ["fetch", "-q", "--no-tags", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], REMOTE);
+      return { ok: r.code === 0, error: r.err.trim().slice(-400) };
+    },
+    /** Never forced: a remote branch with someone else's commits refuses. `url` is the page many servers answer with. */
+    async push(repo, remote, commit, branch, { dry = false } = {}) {
+      const r = await raw(repo, ["push", ...(dry ? ["--dry-run"] : []), remote, `${commit}:refs/heads/${branch}`], REMOTE);
+      return { ok: r.code === 0, error: r.err.trim().slice(-800), url: /https?:\/\/[^\s'"]+/.exec(r.err.split("\n").filter((l) => l.startsWith("remote:")).join("\n"))?.[0] ?? null };
+    },
+    /** Whether `base` already holds everything `head` changed, also after a squash or a rebase on the server. */
+    async contains(repo, base, head) {
+      if (await api.isAncestor(repo, head, base)) return true;
+      const merged = await raw(repo, ["merge-tree", "--write-tree", base, head]); // git 2.38; older ones only see real merges
+      return merged.code === 0 && merged.out.trim() === (await git(repo, "rev-parse", `${base}^{tree}`));
+    },
+    /** Lines of tracked files that match, as [file, line]; at most a few hundred. */
+    async grep(repo, pattern, globs) {
+      const r = await raw(repo, ["grep", "-I", "-E", "--no-color", "-e", pattern, "--", ...globs.map((g) => `:(glob)**/${g}`)], { timeout: 20_000 });
+      return r.out.split("\n").filter(Boolean).slice(0, 400).map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
+    },
+    files: async (repo, globs) => (await git(repo, "ls-files", "--", ...globs.map((g) => `:(glob)**/${g}`))).split("\n").filter(Boolean),
   };
   return api;
 }

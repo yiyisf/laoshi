@@ -134,7 +134,7 @@ test("only finished missions can be archived; the archive can be undone, and del
 
 test("checks are steps with their own output; project rules reach the worker, its checks every task", async () => {
   const { engine, seen } = setup(({ cwd, n }) => (write(cwd, "x", n === 1 ? "bad" : "good"), done()));
-  const m = await start(engine, repo(), [T("a")], { project: { name: "demo", notes: "提交信息用中文", taskChecks: ["cat x; grep -q good x"], checks: ["true"] } });
+  const m = await start(engine, repo(), [T("a")], { project: { name: "demo", notes: "提交信息用中文", taskChecks: ["test ! -f x || (cat x; grep -q good x)"], checks: ["true"] } });
   await settled(engine, m, "ready");
   const steps = m.tasks[0].attempts.map((a) => `${a.role}:${a.outcome}`);
   assert.deepEqual(steps, ["builder:交付", "check:不通过", "builder:交付", "check:通过", "merge:合入"]);
