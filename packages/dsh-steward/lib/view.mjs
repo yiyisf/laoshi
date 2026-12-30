@@ -35,6 +35,7 @@ export function missionView(m, { activity, approvals }) {
     };
   });
   return {
+    contracts: m.contracts ?? [], interfaces: m.interfaces ?? null, unaffected: m.unaffected ?? [],
     repos: repos ?? null, workBranch: m.workBranch ?? null, jointChecks: m.repos ? m.checks.length : 0, lastChecked: m.lastChecked ?? null,
     id: m.id, title: m.title, goal: m.goal, sessionId: m.sessionId, callId: m.callId, status: m.status, kind: m.kind, problem: m.problem ?? null,
     directory: m.directory, project: m.project ?? path.basename(m.directory), priority: m.priority ?? "normal", after: m.after ?? null, archivedAt: m.archivedAt ?? null, overBudget: Boolean(m.overBudget), deliveredCommit: m.deliveredCommit ?? null,
@@ -91,13 +92,13 @@ export function missionText(view) {
 /** What delivering would do, in order; for the person to approve. */
 export function deliveryPlan(m) {
   const out = m.order.map((n) => m.repos.find((r) => r.name === n)).filter((r) => r.stat?.files);
-  return out.map((r, i) => `${i + 1}. ${r.name}：${r.deliver === "push" ? `推送分支 ${r.branch}，之后在代码平台上合并到 ${r.baseBranch}` : `合并到本地的 ${r.baseBranch}，不推送`}（${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}）`).join("\n");
+  return out.map((r, i) => `${i + 1}. ${r.name}：${r.deliver === "push" ? `推送分支 ${r.branch}，之后在代码平台上合并到 ${r.baseBranch}` : `合并到本地的 ${r.baseBranch}，不推送`}（${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}）`).join("\n") + (m.interfaces?.repos.some((r) => r.breaks.length) || m.interfaces?.calls.length ? "\n注意：有不兼容的接口改动，请先看任务页里的“接口和改动前比较”。" : "");
 }
 
 /** The map as the steward reads it: who needs whom, and where work in each repository can start. */
 export function systemText(system, repos, bases) {
   const users = (r) => repos.filter((o) => o !== r && o.consumes.some((c) => c.id === r.name || r.provides.some((p) => p.id === c.id)));
-  const lines = [system ? `系统“${system.name}”，地图在 ${system.file}` : "还没有系统地图，下面只是目录里现有的仓库。可以用 scan 生成草稿。"];
+  const lines = [system ? `系统“${system.name}”，地图在 ${system.file}${system.ignored ? `（${system.ignored} 也有一份，没有使用）` : ""}` : "还没有系统地图，下面只是目录里现有的仓库。可以用 scan 生成草稿。"];
   repos.forEach((r, i) => {
     const b = bases[i];
     lines.push(`- ${r.name}${r.role ? `（${r.role}）` : ""}：${r.path}`);

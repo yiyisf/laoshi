@@ -10,9 +10,11 @@ import { createApi } from "./lib/api.mjs";
 import { runCheck } from "./lib/checks.mjs";
 import { createLaoshi } from "./lib/laoshi.mjs";
 import { search } from "./lib/recap.mjs";
+import { contractText, normalizeContracts, overlooked } from "./lib/contracts.mjs";
+import { secretsIn } from "./lib/secrets.mjs";
 import { createSettings, projectOf } from "./lib/settings.mjs";
 import { createStore } from "./lib/store.mjs";
-import { baseOf, checkSystem, childRepos, draftSystem, findSystem, readMap, reposOf, saveSystem } from "./lib/system.mjs";
+import { baseOf, checkSystem, childRepos, draftSystem, findSystem, mapHome, readMap, reposOf, saveSystem, SPECS } from "./lib/system.mjs";
 import { buildTrace, describeCall, traceText } from "./lib/trace.mjs";
 import { deliveryPlan, missionText, systemText, taskText } from "./lib/view.mjs";
 
@@ -291,7 +293,7 @@ export function apply(ctx, config = {}) {
   };
 
   /** The repositories of one change, each with the branch it starts from and its own rules. */
-  async function joint(directory, wanted) {
+  async function joint(directory, { repos: wanted, tasks, unaffected }) {
     const { system, repos } = reposOf(directory);
     const problems = [];
     const out = await Promise.all(wanted.map(async (w) => {
@@ -311,8 +313,11 @@ export function apply(ctx, config = {}) {
     }));
     const names = wanted.map((w) => w?.name);
     if (new Set(names).size !== names.length) problems.push("repos 里有重复的仓库");
+    const missed = overlooked({ system: repos, repos: names, tasks: Array.isArray(tasks) ? tasks : [], unaffected });
+    for (const x of missed.filter((x) => x.sure)) problems.push(`${x.name} 用到 ${x.of} 的 ${x.uses}，但没有交代它：要改或要验证就写进 repos，不受影响就写进 unaffected 并说明依据`);
     if (problems.length) throw new Error(`还不能开始：\n- ${problems.join("\n- ")}`);
-    return { project: { name: system?.name ?? path.basename(directory) }, repos: out };
+    const specs = repos[SPECS] ?? (childRepos(path.dirname(out[0].path)).map((p) => ({ name: SPECS, path: p })).find((r) => path.basename(r.path) === SPECS));
+    return { project: { name: system?.name ?? path.basename(directory) }, repos: out, specs: specs && { name: SPECS, path: specs.path }, guessed: missed.filter((x) => !x.sure) };
   }
 
   const service = {
@@ -325,11 +330,17 @@ export function apply(ctx, config = {}) {
     laoshi,
     async start(exec, args) {
       const directory = directoryOf(exec, args);
-      const several = Array.isArray(args.repos) && args.repos.length ? await joint(directory, args.repos) : null;
+      const several = Array.isArray(args.repos) && args.repos.length ? await joint(directory, args) : null;
       if (!several && childRepos(directory).length && !(await engine.git.inspect(directory))) throw new Error(`${directory} 下面有几个仓库（${childRepos(directory).map((d) => path.basename(d)).join("、")}）。请在 repos 里写明这次要改哪些，并给每个任务写 repo`);
-      const m = await engine.start({ repos: several?.repos, branch: args.branch, sessionId: exec.agent.id, callId: exec.callId, directory, title: args.title, goal: args.goal, tasks: args.tasks, checks: args.checks, priority: args.priority, after: args.after, project: several?.project ?? projectOf(directory, settings.value.projects) });
+      const contracts = several ? normalizeContracts(args.contracts, several.repos.map((r) => r.name)) : [];
+      if (contracts.length) {
+        const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "mission_start", callId: exec.callId, reason: `按下面的约定开始“${args.title}”：\n\n${contracts.map((c, i) => `【${i + 1}】${contractText(c)}`).join("\n\n")}`, signal: exec.signal });
+        if (outcome !== "allowed-once") return { mission: "", text: "用户没有同意这些约定，没有开始，也没有建任何分支。请问用户要改什么。" };
+      }
+      const m = await engine.start({ contracts, specs: several?.specs, unaffected: several ? args.unaffected : undefined, repos: several?.repos, branch: args.branch, sessionId: exec.agent.id, callId: exec.callId, directory, title: args.title, goal: args.goal, tasks: args.tasks, checks: args.checks, priority: args.priority, after: args.after, project: several?.project ?? projectOf(directory, settings.value.projects) });
       const notes = [missionText(view(m)), m.status === "queued" ? "已经排队，前一份合并后会自动开始。" : "已经在后台开始。需要决定、卡住或全部完成时会通知你，不用反复查询。"];
       if (m.dirtyAtStart) notes.push(`注意：仓库里有 ${m.dirtyAtStart} 处没提交的改动，执行者看不到它们；要合并时也需要先处理。请告诉用户。`);
+      if (several?.guessed.length) notes.push(`地图里推断这些仓库也用到了，还没有交代，请核对：${several.guessed.map((x) => `${x.name}（${x.of} 的 ${x.uses}）`).join("、")}`);
       const dirty = (m.repos ?? []).filter((r) => r.dirtyAtStart);
       if (dirty.length) notes.push(`注意：${dirty.map((r) => `${r.name} 有 ${r.dirtyAtStart} 处`).join("，")}没提交的改动，不会带进这次变更。请告诉用户。`);
       const noted = (m.repos ?? []).filter((r) => r.notes?.length);
@@ -370,7 +381,13 @@ export function apply(ctx, config = {}) {
       else if (args.action === "cancel_mission") await engine.cancel(m.id);
       else if (args.action === "set_priority") engine.setPriority(m.id, need("priority"));
       else if (args.action === "archive") engine.archive(m.id);
-      else if (args.action === "check_merged") await engine.checkMerged(m.id);
+      else if (args.action === "change_contract") {
+        const [c] = normalizeContracts([args.contract], (m.repos ?? []).map((r) => r.name));
+        const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "mission_update", callId: exec.callId, reason: `修改“${m.title}”的约定：\n\n${contractText(c)}`, signal: exec.signal });
+        if (outcome !== "allowed-once") return { mission: m.id, text: "用户没有同意，约定没有改。" };
+        const done = await engine.changeContract(m.id, c);
+        extra = done.length ? `约定已改。这些任务是按原来的约定做的，请用 add_tasks 安排修改：${done.map((t) => `${t.id}（${t.repo}）`).join("、")}` : "约定已改，正在做的任务已经收到。";
+      } else if (args.action === "check_merged") await engine.checkMerged(m.id);
       else if (args.action === "mark_merged") await engine.markMerged(m.id, need("repo"));
       else throw new Error(`没有 action ${args.action}`);
       return { mission: m.id, text: [extra, missionText(view(m))].filter(Boolean).join("\n\n") };
@@ -415,7 +432,8 @@ export function apply(ctx, config = {}) {
       const say = (text) => ({ mission: "", text });
       const at = directoryOf(exec, args);
       const known = findSystem(at);
-      const dir = known?.dir ?? (childRepos(at).length ? path.resolve(at) : path.dirname(path.resolve((await engine.git.inspect(at))?.root ?? at)));
+      const dir = known?.root ?? (childRepos(at).length ? path.resolve(at) : path.dirname(path.resolve((await engine.git.inspect(at))?.root ?? at)));
+      const home = mapHome(dir);
       if (args.action === "show") {
         const { system, repos } = reposOf(at);
         if (!Object.keys(repos).length) return say(`${dir} 下面没有找到 git 仓库。`);
@@ -423,18 +441,20 @@ export function apply(ctx, config = {}) {
         return say(systemText(system, Object.values(repos), bases));
       }
       if (args.action === "scan") {
-        const { map, notes } = await draftSystem(engine.git, dir, readMap(dir));
+        const { map, notes } = await draftSystem(engine.git, dir, readMap(known, home), home);
         return say(`${known ? "在现有地图上补充的" : ""}草稿，还没有保存。构建文件里写明的是事实；带 "sure": false 的是按名字或代码推断的，要请用户确认。\n\n\`\`\`json\n${JSON.stringify(map, null, 2)}\n\`\`\`${notes.length ? `\n\n还发现：\n- ${notes.join("\n- ")}` : ""}`);
       }
       if (args.action !== "save") throw new Error(`没有 action ${args.action}`);
       const map = typeof args.map === "string" ? JSON.parse(args.map) : args.map;
-      const had = Object.keys(readMap(dir)?.repos ?? {});
+      const had = Object.keys(known?.repos ?? {});
       const has = Object.keys(map?.repos ?? {});
       const changes = [`${has.length} 个仓库：${has.join("、")}`, had.some((n) => !has.includes(n)) && `去掉了 ${had.filter((n) => !has.includes(n)).join("、")}`].filter(Boolean).join("；");
-      checkSystem(map, dir);
-      const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "system_map", callId: exec.callId, reason: `${had.length ? "更新" : "保存"}系统地图到 ${path.join(dir, ".laoshi", "system.json")}。${changes}`, signal: exec.signal });
+      checkSystem(map, home);
+      const secrets = secretsIn(JSON.stringify(map, null, 2), { strict: true });
+      if (secrets.length) throw new Error(`地图里有${[...new Set(secrets.map(([, k]) => k))].join("、")}，不能明文保存。请改成配置项的名字`);
+      const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "system_map", callId: exec.callId, reason: `${had.length ? "更新" : "保存"}系统地图到 ${path.join(home, ".laoshi", "system.json")}。${changes}`, signal: exec.signal });
       if (outcome !== "allowed-once") return say("用户没有同意，地图没有保存。");
-      return say(`已保存：${saveSystem(dir, map)}`);
+      return say(`已保存：${saveSystem(home, map)}${home === dir ? "" : `。它在项目资料库 ${SPECS} 里，还没有提交，请告诉用户提交后同事才能用到`}`);
     },
     /** Merging into the person's branch is the one step the program itself asks the person about. */
     async deliver(exec, args) {

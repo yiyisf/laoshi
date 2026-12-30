@@ -183,7 +183,7 @@ test("checks are tried on the untouched code: an old failure is told and not hel
   const said = seen.notices.join("\n");
   assert.match(said, /试跑了检查[\s\S]*`test -f never` 在改动之前就没通过/);
   await until(() => /全部完成/.test(seen.notices.join("\n")));
-  assert.match(seen.notices.join("\n"), /没有证明的：\n- order：`test -f never`/);
+  assert.match(seen.notices.join("\n"), /没有证明或需要留意的：\n- order：`test -f never`/);
   assert.equal(fs.existsSync(path.join(engine.store.dir, "worktrees", m.id, "base")), false);
 });
 

@@ -7,6 +7,11 @@ import path from "node:path";
 import { samePath } from "./git.mjs";
 
 export const FILE = path.join(".laoshi", "system.json");
+/** By convention the repository beside the others that holds a project's documents, rules and scripts. */
+export const SPECS = "project-specs";
+const specsIn = (dir) => (fs.existsSync(path.join(dir, SPECS, ".git")) ? path.join(dir, SPECS) : null);
+/** Where the map of the repositories in `root` is kept: with the project's documents when there are any. */
+export const mapHome = (root) => specsIn(root) ?? root;
 const KINDS = ["http", "library", "message", "database", "file"];
 const text = (v, max = 2000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const list = (v) => (Array.isArray(v) ? v : []).map((x) => text(x)).filter(Boolean).slice(0, 50);
@@ -53,15 +58,19 @@ export function checkSystem(raw, dir) {
 /** The system a directory belongs to: its own map, or the map next to the repository it is in. Null without one. */
 export function findSystem(directory) {
   for (let dir = path.resolve(directory), i = 0; i < 4; i++, dir = path.dirname(dir)) {
-    const file = path.join(dir, FILE);
-    if (!fs.existsSync(file)) continue;
+    const [file, other] = [...new Set([mapHome(dir), dir])].map((d) => path.join(d, FILE)).filter((f) => fs.existsSync(f));
+    if (!file) continue;
+    // Opened inside the documents themselves, the repositories are still the ones beside them.
+    const root = path.basename(dir) === SPECS ? path.dirname(dir) : dir;
     let raw;
     try {
       raw = JSON.parse(fs.readFileSync(file, "utf8"));
     } catch (e) {
       throw new Error(`${file} 读不出来：${e.message}。请先改正它`);
     }
-    return { ...checkSystem(raw, dir), file };
+    const home = path.dirname(path.dirname(file));
+    const system = checkSystem(raw, home);
+    return { ...system, name: text(raw.name, 100) || path.basename(root), root, file, ignored: other ?? null };
   }
   return null;
 }
@@ -160,6 +169,12 @@ async function look(git, dir) {
       for (const id of Object.keys({ ...p.dependencies, ...p.devDependencies })) refers.push({ id, sure: true, why: f });
     } catch {}
   }
+  for (const f of (await git.files(dir, ["go.mod"])).slice(0, 50)) {
+    const mod = read(path.join(dir, f)).replace(/\/\/.*$/gm, "");
+    const name = /^module\s+"?([^\s"]+)/m.exec(mod)?.[1];
+    if (name) provides.push({ id: name, kind: "library", file: f });
+    for (const [, id] of mod.matchAll(/^(?:require)?\s+([\w.-]+\.[\w.-]+\/\S+)\s+v\S+/gm)) refers.push({ id, sure: true, why: f });
+  }
   for (const f of (await git.files(dir, ["*openapi*.y*ml", "*openapi*.json", "*swagger*.y*ml", "*swagger*.json"])).slice(0, 20)) provides.push({ id: `${path.basename(dir)}:${f}`, kind: "http", file: f });
   for (const f of (await git.files(dir, ["*.proto"])).slice(0, 50)) provides.push({ id: `${path.basename(dir)}:${f}`, kind: "http", file: f });
   const config = ["application*.yml", "application*.yaml", "application*.properties", "bootstrap*.yml", "bootstrap*.yaml", "bootstrap*.properties"];
@@ -185,7 +200,7 @@ async function look(git, dir) {
 }
 
 /** A draft of the map for the repositories in a directory, and what the person should look at in it. */
-export async function draftSystem(git, directory, existing = null) {
+export async function draftSystem(git, directory, existing = null, home = directory) {
   const dirs = childRepos(directory);
   if (!dirs.length) throw new Error(`${directory} 下面没有找到 git 仓库`);
   if (dirs.length > 60) throw new Error(`${directory} 下面有 ${dirs.length} 个仓库，太多了。请把一起改的那些写进地图，再逐步补充`);
@@ -196,7 +211,7 @@ export async function draftSystem(git, directory, existing = null) {
   const repos = { ...existing?.repos };
   const notes = [];
   for (const s of seen) {
-    const name = Object.keys(repos).find((n) => samePath(path.resolve(directory, String(repos[n]?.path ?? n)), s.dir)) ?? path.basename(s.dir);
+    const name = Object.keys(repos).find((n) => samePath(path.resolve(home, String(repos[n]?.path ?? n)), s.dir)) ?? path.basename(s.dir);
     const mine = repos[name] ?? {};
     const idOf = (c) => c?.id ?? c;
     if (!s.at) notes.push(`${name}：还没有提交，暂时不能参与`);
@@ -206,7 +221,8 @@ export async function draftSystem(git, directory, existing = null) {
     const provides = both(mine.provides, used);
     const consumes = both(mine.consumes, uses.map((r) => (r.sure ? r.id : { id: r.id, sure: false, why: r.why })));
     repos[name] = {
-      path: path.relative(directory, s.dir).split(path.sep).join("/"),
+      path: path.relative(home, s.dir).split(path.sep).join("/") || ".",
+      ...(name === SPECS ? { role: "项目资料库：技术资料、业务文档、规范和脚本" } : {}),
       ...mine,
       ...(provides.length ? { provides } : {}),
       ...(consumes.length ? { consumes } : {}),
@@ -217,17 +233,16 @@ export async function draftSystem(git, directory, existing = null) {
     if (users.length > 1) notes.push(`${users.join("、")} 可能共用数据库 ${db.slice(3)}（推断）`);
   }
   const map = { ...(existing ?? {}), schema: 1, name: existing?.name ?? path.basename(path.resolve(directory)), repos };
-  checkSystem(map, directory);
+  checkSystem(map, home);
   return { map, notes };
 }
 
-export function readMap(directory) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(directory, FILE), "utf8"));
-  } catch (e) {
-    if (e?.code === "ENOENT") return null;
-    throw new Error(`${path.join(directory, FILE)} 读不出来：${e.message}。请先改正它`);
-  }
+/** The map as it is written, with its paths as seen from `home`, where it is going to be kept. */
+export function readMap(system, home) {
+  if (!system) return null;
+  const map = JSON.parse(fs.readFileSync(system.file, "utf8"));
+  if (!samePath(system.dir, home)) for (const [name, r] of Object.entries(map.repos)) if (!path.isAbsolute(r.path)) map.repos[name] = { ...r, path: path.relative(home, path.resolve(system.dir, r.path)).split(path.sep).join("/") };
+  return map;
 }
 
 export function saveSystem(directory, map) {

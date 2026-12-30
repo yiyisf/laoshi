@@ -34,6 +34,7 @@ export const MULTI = {
   goal: "库存接口支持按仓库编号查询，订单下单时带上仓库编号",
   branch: "feature/M-7",
   repos: [{ name: "order-service" }, { name: "stock-service", base: "release/3.10" }, { name: "mall-common", base: "main" }],
+  contracts: [{ id: "stock-query", title: "库存查询增加仓库编号", provider: "stock-service", consumers: ["order-service"], detail: "GET /stock 增加可选参数 warehouse，如 /stock?id=1&warehouse=WH-01；不传时和以前一样返回合计。", compat: "compatible" }],
   checks: ["grep -q warehouse stock-service/api.json && grep -q warehouse order-service/order.js"],
   tasks: [
     { id: "api", repo: "stock-service", title: "接口增加仓库编号", brief: "在 api.json 里增加可选参数 warehouse，不传时返回全部仓库的合计。", acceptance: ["api.json 有 warehouse"], checks: ["grep -q warehouse api.json"] },
@@ -49,7 +50,7 @@ const WORK = {
   sort: [["test -f format.js && test -f store.js && printf '%s\\n' 'export const list = (todos) => [...todos].sort((a, b) => (a.due ?? \"9\").localeCompare(b.due ?? \"9\"));' > list.js", "touch /usr/steward-escape 2>&1 | head -1; true"]],
 };
 WORK.api = [["printf '%s\\n' '{ \"get\": \"/stock\", \"optional\": [\"warehouse\"] }' > api.json"]];
-WORK.use = [["cat ../stock-service/api.json; (echo x > ../stock-service/stray) 2>&1 | head -1; printf '%s\\n' 'export const url = (id, warehouse) => `/stock?id=${id}&warehouse=${warehouse}`;' > order.js"]];
+WORK.use = [["cat ../project-specs/库存.md ../stock-service/api.json; (echo x > ../stock-service/stray) 2>&1 | head -1; printf '%s\\n' 'export const url = (id, warehouse) => `/stock?id=${id}&warehouse=${warehouse}`;' > order.js"]];
 WORK.export = [["printf '%s\\n' 'export const toCsv = (todos) => [\"标题,截止日期\", ...todos.map((t) => t.title + \",\" + (t.due ?? \"\"))].join(\"\\n\");' > export.js"]];
 const call = (name, args) => ({ call: { name, args } });
 
@@ -67,7 +68,7 @@ function steward(msgs, tools) {
       map.repos["stock-service"].checks = ["test -f api.json"];
       return call("system_map", { action: "save", map });
     }
-    if (text.includes("已保存：")) return "系统地图保存好了，共 3 个仓库。";
+    if (text.includes("已保存：")) return "系统地图保存好了，共 4 个仓库。";
     if (text.includes("系统“")) return `库存服务每次发版的分支不同，请选一条开始：${/可选：(release[^；]*)/.exec(text)?.[1]}`;
     if (text.includes("按仓库查询")) return "已经分到库存和订单两个仓库去做，公共库只验证。";
     return text.includes("已合并到") ? "已经合并到 main，没有推送。" : text.includes("新开了一个 laoshi 对话") ? "已经交给 laoshi，请到新的对话里回答它的问题。" : text.includes("已经排队") ? "导出要用到截止日期，我排在它合并之后，到时候自动开始。" : text.includes("已经在后台开始") ? "我分成了 5 块来做：先摸清现有格式，再同时做保存和显示，最后做排序；使用说明一起更新。做完我来汇报。" : text.slice(0, 200);
@@ -123,7 +124,7 @@ http
     } catch (e) {
       reply = `script error: ${e.stack}`;
     }
-    log({ who, tools: names, reply, last: textOf(msgs.at(-1)?.content).slice(0, 400), system: who === "steward" ? textOf(messages[0].content).slice(0, 6000) : undefined });
+    log({ who, prompt: work?.slice(0, 6000), tools: names, reply, last: textOf(msgs.at(-1)?.content).slice(0, 400), system: who === "steward" ? textOf(messages[0].content).slice(0, 6000) : undefined });
     await sleep(Number(pace) * (who === "steward" ? 1 : 2));
     const id = `c${++seq}`;
     const delta = typeof reply === "string" ? { role: "assistant", content: reply } : { role: "assistant", content: null, tool_calls: [{ index: 0, id: `call_${id}`, type: "function", function: { name: reply.call.name, arguments: JSON.stringify(reply.call.args) } }] };

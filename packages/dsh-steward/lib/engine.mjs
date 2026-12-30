@@ -16,7 +16,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { samePath } from "./git.mjs";
 import { dependents, normalizeTasks, PlanError } from "./graph.mjs";
-import { deliveryOrder, matches } from "./system.mjs";
+import { deliveryOrder, matches, SPECS } from "./system.mjs";
+import { contractText, normalizeContracts } from "./contracts.mjs";
+import { compare, INTERFACE_FILES, read, unanswered, withTypes } from "./interfaces.mjs";
+import { secretsAdded } from "./secrets.mjs";
 import { checkFeedback, readVerdict, readWorkerReport, reviewerPrompt, reviewFeedback, workerPrompt } from "./prompts.mjs";
 
 export const DEFAULTS = {
@@ -44,6 +47,8 @@ const RANK = { high: 0, normal: 1, low: 2 };
  * repo, baseBranch, baseCommit, branch, tree, checks, taskChecks, stat; and `standing`, those of
  * its checks that belong to the project rather than to this piece of work.
  */
+/** What lies beside the repositories of a change to be read only: the project's documents. */
+const shelf = (m) => (m.specs?.tree ? [m.specs] : []);
 export const holders = (m) => m.repos ?? (m.kind === "git" ? [m] : []);
 const holderOf = (m, t) => (m.repos ? m.repos.find((r) => r.name === t.repo) : m);
 const said = (r, message) => (r.commit ? r.commit.replaceAll("{title}", message) : message);
@@ -67,6 +72,7 @@ export class Engine {
     this.listeners = new Set();
     this.notices = new Map();
     this.launching = new Set();
+    this.surfaces = new Map(); // repository@commit → its interfaces, as read
     this.trials = new Map(); // mission → the run of its checks on the untouched code
     this.closed = false;
   }
@@ -117,7 +123,7 @@ export class Engine {
   // ---- what the steward asks for
 
   /** `after` names a mission that must be merged (or finished) first; until then this one is queued. */
-  async start({ sessionId, callId, title, goal, directory, tasks, checks, project, priority, after, repos, branch }) {
+  async start({ sessionId, callId, title, goal, directory, tasks, checks, project, priority, after, repos, branch, contracts, specs, unaffected }) {
     const planned = normalizeTasks(tasks, { roles: this.roles, repos: repos?.map((r) => r.name) });
     if (typeof goal !== "string" || goal.trim().length < 5) throw new PlanError(["goal 要写清这件事做成什么样"]);
     if (after) this.mission(after);
@@ -142,6 +148,7 @@ export class Engine {
       createdAt: now(),
     };
     if (repos) Object.assign(m, { workBranch: branch || `feature/${m.id}`, repos, checks: [...new Set((checks ?? []).map((c) => String(c).trim()).filter(Boolean))], taskChecks: [], standing: [] });
+    if (repos) Object.assign(m, { contracts: normalizeContracts(contracts, repos.map((r) => r.name)), unaffected: unaffected ?? [], ...(specs && !repos.some((r) => r.name === specs.name) ? { specs: { ...specs, role: "项目资料库，只读" } } : {}) });
     m.tasks = planned.map((t) => this.newTask(t, m));
     if (after && !this.cleared(after)) {
       m.after = after;
@@ -193,6 +200,14 @@ export class Engine {
         r.tree = await this.locked(`repo:${r.repo}`, () => this.git.addWorktree(r.repo, path.join(this.treeDir(m, "main"), r.dir), r.branch, r.baseCommit));
         made.push(r);
         this.link(r, r.tree);
+      }
+      if (m.specs) {
+        const x = await this.git.inspect(m.specs.path);
+        if (!x) delete m.specs;
+        else {
+          Object.assign(m.specs, { repo: x.root, dir: path.basename(x.root), at: x.head });
+          m.specs.tree = await this.locked(`repo:${x.root}`, () => this.git.addDetached(x.root, path.join(this.treeDir(m, "main"), m.specs.dir), x.head));
+        }
       }
     } catch (e) {
       for (const r of made) {
@@ -425,7 +440,7 @@ export class Engine {
     await Promise.all([...open.map((t) => this.halt(m, t.id)), this.halt(m, "")]);
     await this.stopTrial(m);
     for (const t of open) await this.shelve(m, t);
-    for (const r of holders(m)) await this.dropTree(m, r);
+    for (const r of [...holders(m), ...shelf(m)]) await this.dropTree(m, r);
     this.save(m);
     await this.advance();
     this.pump();
@@ -664,6 +679,7 @@ export class Engine {
     m.deliveredAt = now();
     this.event(m, "所有仓库都已合并", { level: "ok" });
     await this.stopTrial(m);
+    for (const r of shelf(m)) await this.dropTree(m, r);
     for (const r of m.repos) {
       r.head ??= r.tree ? await this.git.head(r.tree) : null;
       await this.dropTree(m, r);
@@ -855,7 +871,7 @@ export class Engine {
       this.save(m);
     }
     // The other repositories lie next to it, as they do on the person's disk, with this change's work so far.
-    for (const r of m.repos ?? []) {
+    for (const r of m.repos ? [...m.repos, ...shelf(m)] : []) {
       const beside = r !== h && path.join(path.dirname(t.tree.path), r.dir);
       if (beside && !fs.existsSync(beside)) fs.symlinkSync(r.tree.path, beside, "junction");
     }
@@ -924,6 +940,8 @@ export class Engine {
     await this.strayed(m, t); // what a check wrote next door is nobody's work
     if (failed) return this.again(m, t, "rework", checkFeedback(failed), `检查没通过：${failed.command}`);
     if (t.checks.length) this.event(m, `检查通过：${t.title}`, { task: t.id });
+    const wrong = m.repos && (await this.inspectChange(m, t));
+    if (wrong) return this.again(m, t, "rework", wrong.feedback, wrong.why);
     // Without git there is no diff to show a reviewer.
     this.go(t, t.review && m.kind === "git" ? "review" : m.kind === "git" ? "merge" : "end");
   }
@@ -967,14 +985,90 @@ export class Engine {
     });
   }
 
+  /** What the program itself reads in a task's change: secrets, and interfaces others already use. */
+  async inspectChange(m, t) {
+    const h = holderOf(m, t);
+    const base = await this.git.mergeBase(t.tree, "HEAD", h.branch);
+    const secrets = secretsAdded((await this.git.diffText(t.tree, base, "HEAD")).text, { strict: h.name === SPECS });
+    if (secrets.length) return { why: "写进了敏感信息", feedback: `## 写进了敏感信息\n\n下面几处不能明文提交。改成配置项的名字，说明用途和向谁申请；示例用 \`\${名字}\` 或 \`<密码>\` 这样的占位。\n\n${secrets.slice(0, 30).map((s) => `- ${s}`).join("\n")}` };
+    const head = await this.git.head(t.tree);
+    const report = await this.interfaces(m, { [h.name]: head }).catch((e) => void this.log({ mission: m.id, interfaces: String(e?.message ?? e) }));
+    const agreed = (name) => m.contracts?.some((c) => c.provider === name && c.compat === "breaking");
+    const breaks = (report?.repos ?? []).filter((r) => !agreed(r.name)).flatMap((r) => r.breaks.map((b) => `${r.name}：${b}`));
+    const before = new Set(t.breaks ?? []);
+    t.breaks = breaks;
+    // Said once: reading code by its text can be wrong, so the second time it goes to the reviewer and into the result.
+    const fresh = breaks.filter((b) => !before.has(b));
+    if (fresh.length) return { why: "改动会影响已有的使用方", feedback: `## 接口改动和已有的使用方不兼容\n\n程序比较了改动前后的接口，发现：\n\n${fresh.slice(0, 30).map((b) => `- ${b}`).join("\n")}\n\n确认的约定里没有说可以这样改。请改成兼容的做法，如保留原来的字段、新参数设为可选。如果必须这样改，用 blocked 说明原因；如果是程序认错了，在 summary 里写明依据。` };
+    return null;
+  }
+
+  /** How the interfaces of a change differ from where each repository began. `at`: commits to read instead of the merged ones. */
+  async interfaces(m, at = {}) {
+    const wanted = (n) => n.endsWith(".java") || INTERFACE_FILES.test(n);
+    const surface = async (r, commit) => {
+      const key = `${r.repo}@${commit}`;
+      if (!this.surfaces.has(key)) {
+        if (this.surfaces.size > 24) this.surfaces.delete(this.surfaces.keys().next().value);
+        const files = await this.git.readFiles(r.repo, commit, wanted);
+        this.surfaces.set(key, files ? read(files) : { ...read([]), unknown: ["文件太多，没有比较接口"] });
+      }
+      return this.surfaces.get(key);
+    };
+    const all = [];
+    for (const r of m.repos) {
+      const now_ = at[r.name] ?? r.at;
+      const touched = now_ !== r.baseCommit && (await this.git.diffStat(r.repo, r.baseCommit, now_)).files.some((f) => wanted(f.file));
+      all.push({ r, now: now_, touched });
+    }
+    if (!all.some((x) => x.touched)) return { repos: [], calls: [] };
+    for (const x of all) Object.assign(x, { was: await surface(x.r, x.r.baseCommit), is: await surface(x.r, x.now) });
+    const repos = [];
+    for (const x of all) {
+      const others = all.filter((o) => o !== x);
+      if (!x.was.endpoints.size && !x.is.endpoints.size) continue;
+      const d = compare(withTypes(x.was, others.map((o) => o.was)), withTypes(x.is, others.map((o) => o.is)));
+      if (!x.touched && !d.breaks.length) continue;
+      repos.push({ name: x.r.name, source: x.is.source, ...d });
+    }
+    const calls = [];
+    for (const c of all) for (const p of all) {
+      const known = (service) => service === p.r.name || (p.r.provides ?? []).some((q) => q.id === service);
+      if (c === p) continue;
+      const old = new Set(unanswered(c.was, p.was, known)); // wrong already, or not understood: nothing this change did
+      calls.push(...unanswered(c.is, p.is, known).filter((u) => !old.has(u)).map((u) => `${c.r.name} → ${p.r.name}：${u}`));
+    }
+    return { repos, calls };
+  }
+
+  /** The person agreed to change what was agreed: both sides hear of it. Returns what is already done on the old words. */
+  async changeContract(id, input) {
+    const m = this.mission(id);
+    this.assertOpen(m);
+    const [c] = normalizeContracts([input], (m.repos ?? []).map((r) => r.name));
+    const i = (m.contracts ??= []).findIndex((x) => x.id === c.id);
+    if (i < 0) m.contracts.push(c);
+    else m.contracts[i] = c;
+    const involved = m.tasks.filter((t) => t.writes && [c.provider, ...c.consumers].includes(t.repo));
+    for (const t of involved) {
+      const live = this.live.get(`${m.id}/${t.id}`);
+      if (t.status === "running" && t.phase === "work" && live?.childId) await this.ports.steer(m, live.childId, `约定改了，以这份为准：\n${contractText(c)}`).catch(() => {});
+    }
+    this.event(m, `${i < 0 ? "增加" : "修改"}约定：${c.title}`);
+    this.save(m);
+    return involved.filter((t) => t.status === "done" || (t.status === "running" && t.phase !== "work"));
+  }
+
   /** For the worker: the repositories around its own. */
   around(m, t) {
-    return m.repos?.map((r) => ({ name: r.name, dir: r.dir, role: r.role, mine: r.name === t.repo, notes: r.conventions }));
+    if (!m.repos) return undefined;
+    const contracts = (m.contracts ?? []).filter((c) => c.provider === t.repo || c.consumers.includes(t.repo)).map((c) => ({ side: c.provider === t.repo ? "提供方" : "使用方", text: contractText(c) }));
+    return Object.assign([...m.repos, ...shelf(m)].map((r) => ({ name: r.name, dir: r.dir, role: r.role, mine: r.name === t.repo, specs: r.name === SPECS, notes: r.conventions })), { contracts });
   }
   /** Other repositories the worker wrote to although only its own is its business; put back as they were. */
   async strayed(m, t) {
     const out = [];
-    for (const r of m.repos ?? []) {
+    for (const r of m.repos ? [...m.repos, ...shelf(m)] : []) {
       if (r.name === t.repo) continue;
       await this.locked(`merge:${m.id}:${r.repo}`, async () => {
         if (!r.tree || ((await this.git.head(r.tree)) === r.at && !(await this.git.changes(r.tree, this.config.links)))) return;
@@ -1187,6 +1281,7 @@ export class Engine {
     m.endedAt = now();
     if (!changed) {
       await this.stopTrial(m);
+      for (const r of shelf(m)) await this.dropTree(m, r);
       for (const r of holders(m)) {
         await this.dropTree(m, r);
         for (const b of [...m.tasks.filter((t) => !m.repos || t.repo === r.name).map((t) => t.branch).filter(Boolean), r.branch]) await this.git.dropBranch(r.repo, b, r.baseCommit);
@@ -1208,13 +1303,17 @@ export class Engine {
       for (const k of Object.keys(sum)) sum[k] += r.stat[k];
     }
     m.stat = sum;
+    if (m.repos) m.interfaces = await this.interfaces(m).catch((e) => ({ repos: [], calls: [], error: String(e?.message ?? e).slice(0, 300) }));
   }
 
   /** What the checks could not show; said with the result, never left out. */
   unproven(m) {
     const out = holders(m).flatMap((r) => [...(r.lastChecks ?? []).filter((c) => c.before).map((c) => `${m.repos ? `${r.name}：` : ""}\`${c.command}\` 改动之前就没通过，证明不了没有影响`), ...(m.repos && !r.checks.length ? [`${r.name}：没有配置检查命令`] : [])]);
     if (m.repos && !m.checks.length) out.push("没有把几个仓库连起来验证过");
-    return out.length ? `没有证明的：\n- ${out.join("\n- ")}` : "";
+    for (const r of m.interfaces?.repos ?? []) out.push(...r.breaks.map((b) => `${r.name} 的接口不兼容：${b}`), ...r.unknown.slice(0, 8).map((u) => `${r.name} 的接口不能确定：${u}`));
+    out.push(...(m.interfaces?.calls ?? []).map((c) => `调用对不上：${c}`));
+    if (m.interfaces?.error) out.push(`接口没有比较成：${m.interfaces.error}`);
+    return out.length ? `没有证明或需要留意的：\n- ${out.join("\n- ")}` : "";
   }
 
   /** Something the person did on the page. The steward learns of it with the next message, not by being woken. */
@@ -1278,7 +1377,7 @@ export class Engine {
     const tree = holder.tree;
     const h = m.tasks.includes(holder) ? holderOf(m, holder) : holder;
     // The links to the neighbours first: nothing may walk through them into another repository.
-    if (m.repos && holder !== h) for (const r of m.repos) if (r !== h) fs.rmSync(path.join(path.dirname(tree.path), r.dir), { force: true });
+    if (m.repos && holder !== h) for (const r of [...m.repos, ...shelf(m)]) if (r !== h) fs.rmSync(path.join(path.dirname(tree.path), r.dir), { force: true });
     await this.locked(`repo:${h.repo}`, () => this.git.removeWorktree(h.repo, tree, this.config.links), { nested: m.status === "delivered" && !m.repos });
     if (m.repos) try { fs.rmdirSync(path.dirname(tree.path)); } catch {} // empty by now, unless other repositories are still there
     holder.tree = null;
