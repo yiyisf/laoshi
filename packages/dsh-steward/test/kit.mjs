@@ -1,6 +1,6 @@
 // Shared by the engine tests: real git repositories, and scripted workers in place of agents.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -57,10 +57,19 @@ export function setup(work, config = {}, home = path.join(root, `home${++seq}`))
       const result = Promise.race([Promise.resolve().then(() => work(turn)).then((r) => (typeof r === "string" ? { stopReason: "completed", text: r } : r)), stopped]).finally(() => seen.active--);
       return { childId, result, dispose: async () => stop() };
     },
-    async run({ command, cwd, env }) {
-      const r = spawnSync(command, { cwd, shell, encoding: "utf8", env: { ...process.env, ...env } });
-      return { ok: r.status === 0, code: r.status, output: r.stdout + r.stderr, timedOut: false };
-    },
+    /** As dsh does it: until the command ends, or the signal stops it and what it started. */
+    run: ({ command, cwd, env, signal }) => new Promise((resolve) => {
+      const child = spawn(command, { cwd, shell, detached: process.platform !== "win32", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+      let output = "";
+      for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => (output += d));
+      const stop = () => {
+        if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"]);
+        else try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      };
+      if (signal?.aborted) stop();
+      signal?.addEventListener("abort", stop, { once: true });
+      child.on("close", (code) => (signal?.removeEventListener("abort", stop), resolve({ ok: code === 0, code, output, timedOut: false })));
+    }),
     steer: async (_m, childId, text) => void seen.steered.push({ childId, text }),
     notify: async (_s, text) => void seen.notices.push(text),
     usage: async () => 100,

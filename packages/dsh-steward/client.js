@@ -392,6 +392,7 @@ window.__ModuleLoader__.load({
             h("td", null, out(r)))))),
         m.interfaces?.repos.concat({ name: "", breaks: [], unknown: [] }).some((r) => r.breaks.length || r.unknown.length) || m.interfaces?.calls.length || m.interfaces?.error ? h("details", { className: "stw-fold", open: m.interfaces.repos.some((r) => r.breaks.length) || m.interfaces.calls.length > 0 }, h("summary", null, "接口和改动前比较"), h("ul", null,
           m.interfaces.repos.flatMap((r) => [...r.breaks.map((x) => ["blocked", `${r.name} 不兼容：${x}`]), ...r.unknown.map((x) => ["waiting", `${r.name} 不能确定：${x}`])]).concat(m.interfaces.calls.map((x) => ["blocked", `调用对不上：${x}`]), m.interfaces.error ? [["waiting", `没有比较成：${m.interfaces.error}`]] : []).slice(0, 60).map(([status, x], i) => h("li", { key: i, className: "stw-row" }, h(Mark, { status, size: 14 }), h("span", null, x))))) : null,
+        m.joint && h("details", { className: "stw-fold" }, h("summary", null, `联合检查时在本机启动了 ${m.joint.services.length} 个服务${m.joint.ok ? "" : "，检查没有通过"}`), h("ul", null, m.joint.services.map((s) => h("li", { key: s.repo }, `${s.repo}：${s.service}，提交 ${s.commit.slice(0, 8)}${s.config.length ? `，用了本机的 ${s.config.join("、")}` : ""}`)), h("li", null, "没有启动的依赖，用的是开发环境里原来的版本"), m.joint.muted.length > 0 && h("li", null, `本机没有消费的消息：${m.joint.muted.join("、")}`))),
         m.contracts.length > 0 && h("details", { className: "stw-fold" }, h("summary", null, `仓库之间的约定（${m.contracts.length} 条，已确认）`), m.contracts.map((c) => h("section", { key: c.id }, h("b", null, c.title), h("small", null, ` ${c.provider} → ${c.consumers.join("、")} · ${{ compatible: "兼容", breaking: "不兼容", unknown: "不能确定是否兼容" }[c.compat]}`), h("pre", { className: "stw-pre" }, `${c.detail}${c.transition ? `\n过渡办法：${c.transition}` : ""}`)))),
         h("p", { className: "stw-row" }, h("span", null, "工作分支 ", h("code", null, m.workBranch)), h("span", { className: "stw-gap" }),
           m.status === "merging" && h("small", null, m.lastChecked ? `${m.lastChecked.error ? `核对出错：${m.lastChecked.error.slice(0, 200)}` : `${ago(m.lastChecked.at)}核对过`}` : "每 5 分钟核对一次"),
@@ -408,6 +409,7 @@ window.__ModuleLoader__.load({
         isOpen(m) && !["ready", "merging"].includes(m.status) && h("select", { "aria-label": "优先级", value: m.priority, disabled: busy, onChange: (e) => on("priority", { value: e.target.value })() }, Object.entries(PRIORITY).map(([k, v]) => h("option", { key: k, value: k }, v))),
         m.status === "running" && h(Btn, { disabled: busy, onClick: on("pause"), title: "正在做的一步做完后停下" }, "暂停"),
         m.status === "paused" && h(Btn, { disabled: busy, onClick: on("resume") }, "继续"),
+        m.status === "attention" && m.tasks.every((t) => ["done", "cancelled"].includes(t.status)) && h(Btn, { disabled: busy, onClick: on("recheck"), title: "环境问题修好以后，只重新运行最后的检查" }, "重新检查"),
         m.status === "queued" && h(Btn, { disabled: busy, onClick: on("resume"), title: "不等前一份了" }, "现在就开始"),
         m.hasDiff && h(Btn, { onClick: () => show({ kind: "diff" }) }, "查看改动"),
         over && h(Btn, { onClick: () => show({ kind: "recap" }) }, "复盘"),
@@ -634,7 +636,7 @@ window.__ModuleLoader__.load({
           h("p", { className: "stw-none" }, "也可以在仓库根目录放一份 .steward.json（notes、checks、taskChecks），提交后团队共用。")),
         groups.map((g) => h("section", { key: g, className: "stw-group", "aria-label": g }, h("h3", null, g), data.fields.filter((f) => f.group === g).map((f) => {
           const v = f.key in draft ? draft[f.key] : f.value;
-          return h("div", { key: f.key, className: "stw-row" }, h(Field, { label: f.label, hint: f.hint }, f.type === "boolean" ? h("input", { type: "checkbox", checked: v, onChange: (e) => change(f.key, e.target.checked) }) : h("input", { type: "number", min: f.min, max: f.max, value: v, onChange: (e) => change(f.key, e.target.value === "" ? "" : Number(e.target.value)) })),
+          return h("div", { key: f.key, className: "stw-row" }, h(Field, { label: f.label, hint: f.hint }, f.type === "boolean" ? h("input", { type: "checkbox", checked: v, onChange: (e) => change(f.key, e.target.checked) }) : f.type === "text" ? h("input", { type: "text", value: v, onChange: (e) => change(f.key, e.target.value) }) : h("input", { type: "number", min: f.min, max: f.max, value: v, onChange: (e) => change(f.key, e.target.value === "" ? "" : Number(e.target.value)) })),
             h("small", { className: "stw-origin" }, f.key in draft ? "未保存" : ORIGIN[f.source]), f.source === "mine" && !(f.key in draft) && h("button", { type: "button", className: "stw-link", onClick: () => store({ unset: [f.key] }, "已恢复") }, `恢复为 ${f.inherited}`));
         }))),
         h("section", { className: "stw-group", "aria-label": "给团队用" }, h("h3", null, "给团队用", h("span", { className: "stw-gap" }), h(Btn, { onClick: exportAll }, "复制我的设置")),

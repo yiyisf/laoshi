@@ -172,6 +172,14 @@ export function createGit({ noHooksDir }) {
     async changes(tree, links = []) {
       return Boolean(await git(tree, "status", "--porcelain", "--untracked-files=normal", "--", ".", ...links.map((l) => `:(exclude)${l}`)));
     },
+    /** Whether git leaves a path out of commits. */
+    ignored: async (tree, file) => (await raw(tree, ["check-ignore", "-q", "--", file])).code === 0,
+    /** Untracked files git leaves out, that match; directories left out as a whole (target, node_modules) are not entered. */
+    async ignoredFiles(repo, globs) {
+      const r = await raw(repo, ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=normal"], { timeout: 20_000 });
+      const names = r.out.split("\0").filter((l) => l.startsWith("!! ") && !l.endsWith("/")).map((l) => l.slice(3));
+      return names.filter((n) => globs.some((g) => g.test(n))).slice(0, 30);
+    },
     async isAncestor(repo, a, b) {
       return (await raw(repo, ["merge-base", "--is-ancestor", a, b])).code === 0;
     },
