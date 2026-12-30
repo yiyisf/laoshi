@@ -51,7 +51,7 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   await say("从 release/3.10 开始");
   await allow.waitFor({ timeout: 20_000 });
   check("约定先请用户确认，确认前不建分支", !mission() && /warehouse/.test(await text()) && git(stock.at, "branch", "--list", "feature/*") === "");
-  const asked = /启动这些服务[\s\S]*dev\.env/.test(await text());
+  const asked = /启动这些服务[\s\S]*【服务 1】[\s\S]*dev\.env/.test(await text());
   await shot("m1b-contract");
   await allow.click();
   await until(() => mission()?.repos, "多仓库任务单");

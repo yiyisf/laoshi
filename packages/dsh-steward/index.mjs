@@ -353,7 +353,8 @@ export function apply(ctx, config = {}) {
       const several = Array.isArray(args.repos) && args.repos.length ? await joint(directory, args) : null;
       if (!several && childRepos(directory).length && !(await engine.git.inspect(directory))) throw new Error(`${directory} 下面有几个仓库（${childRepos(directory).map((d) => path.basename(d)).join("、")}）。请在 repos 里写明这次要改哪些，并给每个任务写 repo`);
       const contracts = several ? normalizeContracts(args.contracts, several.repos.map((r) => r.name)) : [];
-      const running = several?.plan.length ? `最后会在这台机器上启动这些服务做联合检查，它们会连接你配置的开发环境，不注册到注册中心，不执行数据库脚本：\n\n${several.plan.map((x) => `- ${x}`).join("\n")}${several.accepted.length ? `\n\n下面这些程序拦不住，请确认可以接受：\n\n${several.accepted.map((x) => `- ${x}`).join("\n")}` : ""}` : "";
+      // dsh's dialog runs lines together, so each item carries its own mark.
+      const running = several?.plan.length ? `【联合检查】最后会在这台机器上启动这些服务，它们会连接你配置的开发环境，不注册到注册中心，不执行数据库脚本。\n\n${several.plan.map((x, i) => `【服务 ${i + 1}】${x}。`).join("\n")}${several.accepted.length ? `\n\n下面这些程序拦不住，请确认可以接受。\n\n${several.accepted.map((x, i) => `【留意 ${i + 1}】${x}。`).join("\n")}` : ""}` : "";
       if (contracts.length || running) {
         const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "mission_start", callId: exec.callId, reason: [contracts.length ? `按下面的约定开始“${args.title}”：\n\n${contracts.map((c, i) => `【${i + 1}】${contractText(c)}`).join("\n\n")}` : `开始“${args.title}”`, running].filter(Boolean).join("\n\n"), signal: exec.signal });
         if (outcome !== "allowed-once") return { mission: "", text: "用户没有同意，没有开始，也没有建任何分支。请问用户要改什么。" };
@@ -403,7 +404,7 @@ export function apply(ctx, config = {}) {
         const asks = [];
         for (const r of (m.repos ?? []).filter((x) => m.services?.includes(x.name))) asks.push(...(await engine.survey(r, r.at)).dangers.filter((d) => !m.accepted.includes(d)));
         if (asks.length) {
-          const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "mission_update", callId: exec.callId, reason: `重新检查“${m.title}”会在这台机器上启动服务。改动后的代码里多了这些程序拦不住的情况：\n\n${asks.map((x) => `- ${x}`).join("\n")}`, signal: exec.signal });
+          const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "mission_update", callId: exec.callId, reason: `重新检查“${m.title}”会在这台机器上启动服务。改动后的代码里多了这些程序拦不住的情况。\n\n${asks.map((x, i) => `【留意 ${i + 1}】${x}。`).join("\n")}`, signal: exec.signal });
           if (outcome !== "allowed-once") return { mission: m.id, text: "用户没有同意，没有启动服务，也没有重新检查。" };
         }
         engine.recheck(m.id, asks);
