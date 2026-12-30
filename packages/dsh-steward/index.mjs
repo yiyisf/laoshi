@@ -106,7 +106,7 @@ export function apply(ctx, config = {}) {
     },
 
     /** A check runs in dsh's sandbox (lib/checks.mjs): commands come from a model, and run a worker's code. */
-    async run({ mission, command, cwd, signal, timeoutMs }) {
+    async run({ mission, command, cwd, signal, timeoutMs, env }) {
       const policy = ctx.get("sandboxPolicy");
       let sandboxPolicy;
       if (policy) {
@@ -116,7 +116,7 @@ export function apply(ctx, config = {}) {
         // A read-only chat still gets its checks: they write build output, inside the worktree only.
         sandboxPolicy = { mode: mode === "read-only" ? "workspace-write" : mode, workspaceRoot: cwd };
       }
-      return runCheck(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy });
+      return runCheck(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy, env });
     },
 
     async steer(mission, childId, text) {

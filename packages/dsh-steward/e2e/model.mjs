@@ -38,7 +38,7 @@ export const MULTI = {
   checks: ["grep -q warehouse stock-service/api.json && grep -q warehouse order-service/order.js"],
   tasks: [
     { id: "api", repo: "stock-service", title: "接口增加仓库编号", brief: "在 api.json 里增加可选参数 warehouse，不传时返回全部仓库的合计。", acceptance: ["api.json 有 warehouse"], checks: ["grep -q warehouse api.json"] },
-    { id: "use", repo: "order-service", title: "下单时带上仓库编号", brief: "order.js 调用库存接口时传 warehouse，约定见 ../stock-service/api.json。", acceptance: ["调用时传 warehouse"], depends_on: ["api"], review: false },
+    { id: "use", repo: "order-service", title: "下单时带上仓库编号", brief: "order.js 调用库存接口时传 warehouse，约定见 ../stock-service/api.json。", acceptance: ["调用时传 warehouse"], depends_on: ["api"], review: false, checks: [`grep -q warehouse "$(echo "$MAVEN_OPTS" | tr " " "\\n" | sed -n "s/^-Dmaven.repo.local=//p")/api.json"`] },
   ],
 };
 const test = (file, body) => `printf '%s\\n' "import test from 'node:test'; import assert from 'node:assert/strict';" "${body}" > ${file}.test.js`;

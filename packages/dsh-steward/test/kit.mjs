@@ -57,8 +57,8 @@ export function setup(work, config = {}, home = path.join(root, `home${++seq}`))
       const result = Promise.race([Promise.resolve().then(() => work(turn)).then((r) => (typeof r === "string" ? { stopReason: "completed", text: r } : r)), stopped]).finally(() => seen.active--);
       return { childId, result, dispose: async () => stop() };
     },
-    async run({ command, cwd }) {
-      const r = spawnSync(command, { cwd, shell, encoding: "utf8" });
+    async run({ command, cwd, env }) {
+      const r = spawnSync(command, { cwd, shell, encoding: "utf8", env: { ...process.env, ...env } });
       return { ok: r.status === 0, code: r.status, output: r.stdout + r.stderr, timedOut: false };
     },
     steer: async (_m, childId, text) => void seen.steered.push({ childId, text }),

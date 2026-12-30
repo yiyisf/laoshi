@@ -26,9 +26,16 @@ const bin = path.join(dshPkg, typeof pkg.bin === "string" ? pkg.bin : pkg.bin.ds
 const [home, repo, shots, other] = ["home", "repo", "shots", "shop"].map((d) => path.join(out, d));
 for (const d of [home, repo, shots, other]) fs.mkdirSync(d, { recursive: true });
 const profile = path.join(home, "profiles", "web");
-const env = { ...process.env, DSH_HOME: home, STEWARD_E2E_KEY: "x", DSH_TELEMETRY_DISABLED: "1", LAOSHI_HOME: path.join(out, "laoshi") };
+const env = { ...process.env, DSH_HOME: home, STEWARD_E2E_KEY: "x", DSH_TELEMETRY_DISABLED: "1", LAOSHI_HOME: path.join(out, "laoshi"), PATH: `${path.join(out, "bin")}${path.delimiter}${process.env.PATH}` };
 for (const k of Object.keys(env)) if (/_proxy$/i.test(k)) delete env[k]; // everything here is local
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Stands in for Maven in multi.mjs: installs a repository's api.json where it is told to.
+fs.mkdirSync(path.join(out, "bin"), { recursive: true });
+fs.writeFileSync(path.join(out, "bin", "mvn"), `#!/bin/sh
+case "$*" in *validate*) echo "[DEBUG] Using local repository at ${out}/personal"; exit 0;; esac
+to=$(echo "$MAVEN_OPTS" | tr ' ' '\\n' | sed -n 's/^-Dmaven.repo.local=//p')
+mkdir -p "$to" && cp api.json "$to/api.json"
+`, { mode: 0o755 });
 const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
 const checks = [];
 const began = Date.now();

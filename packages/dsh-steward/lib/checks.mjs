@@ -34,8 +34,9 @@ export function cmdLine(command, env = process.env) {
   };
 }
 
-async function runInCmd(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy }) {
-  const { argv: plain, env } = cmdLine(command);
+async function runInCmd(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy, env: extra }) {
+  const { argv: plain, env: own } = cmdLine(command);
+  const env = { ...extra, ...own };
   let argv = plain;
   let rules = null; // what tells that the sandbox failed; null outside it
   if (sandboxPolicy && sandboxPolicy.mode !== "danger-full-access") {
@@ -64,8 +65,8 @@ async function runInCmd(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy })
   return { exitCode, timedOut, aborted: signal.aborted, stdout: { text: stdout }, stderr: { text: stderr } };
 }
 
-async function runInShell(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy }) {
-  const spec = ctx.shell.resolve({ command, workdir: cwd, timeoutMs, signal, ...(sandboxPolicy ? { sandboxPolicy } : {}) });
+async function runInShell(ctx, { command, cwd, signal, timeoutMs, sandboxPolicy, env }) {
+  const spec = ctx.shell.resolve({ command, workdir: cwd, timeoutMs, signal, ...(env ? { env } : {}), ...(sandboxPolicy ? { sandboxPolicy } : {}) });
   try {
     return await (await ctx.shell.execute(spec)).result();
   } catch (e) {
