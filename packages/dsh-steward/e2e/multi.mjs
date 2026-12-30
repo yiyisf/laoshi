@@ -23,10 +23,10 @@ function make(dir, name, files, branches = []) {
 
 export async function run({ page, shot, until, sleep, check, mission, modelCalls, out }) {
   const dir = path.join(out, "mall");
-  const pom = (id, dep) => `<project><groupId>com.mall</groupId><artifactId>${id}</artifactId>${dep ? `<dependencies><dependency><groupId>com.mall</groupId><artifactId>${dep}</artifactId></dependency></dependencies>` : ""}</project>\n`;
+  const pom = (id, ...deps) => `<project><groupId>com.mall</groupId><artifactId>${id}</artifactId><dependencies>${deps.map((dep) => `<dependency><groupId>com.mall</groupId><artifactId>${dep}</artifactId></dependency>`).join("")}</dependencies></project>\n`;
   const common = make(dir, "mall-common", { "pom.xml": pom("mall-common") });
   const stock = make(dir, "stock-service", { "pom.xml": pom("stock-service", "mall-common"), "api.json": '{ "get": "/stock" }\n' }, ["release/3.9", "release/3.10"]);
-  const order = make(dir, "order-service", { "pom.xml": pom("order-service", "mall-common"), "order.js": "export const url = (id) => `/stock?id=${id}`;\n" });
+  const order = make(dir, "order-service", { "pom.xml": pom("order-service", "mall-common", "stock-service"), "order.js": "export const url = (id) => `/stock?id=${id}`;\n" });
   const specs = make(dir, "project-specs", { "README.md": "# 商城资料\n\n- 库存.md\n", "库存.md": "仓库编号由 WMS 分配，形如 WH-01。\n" });
   const { text, say, open } = hands({ page, until, sleep });
   const allow = page.getByRole("button", { name: /^允许/ }).first();
@@ -68,6 +68,8 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   const told = modelCalls().filter((c) => c.who === "worker").map((c) => c.prompt ?? "").join("\n");
   check("两边的执行者拿到同一份约定，并知道资料库在哪", /你是提供方[\s\S]*warehouse/.test(told) && /你是使用方[\s\S]*warehouse/.test(told) && /\.\.\/project-specs/.test(told));
   check("执行者能读到资料库", modelCalls().some((c) => c.who === "worker" && /WH-01/.test(c.last)));
+  const use = m.tasks.find((t) => t.id === "use");
+  check("改过的公共包提供给使用方，不写进个人仓库", use.lastChecks.some((c) => c.ok && /maven\.repo\.local/.test(c.command)) && /MAVEN_OPTS/.test(told) && !fs.existsSync(path.join(out, "personal")) && m.shared.length === 1);
   check("联合检查在并排的目录里通过", m.lastChecks?.every((c) => c.ok));
   check("交付之前仓库和远程都没有变化", [common, stock, order].every((r) => git(r.at, "status", "--porcelain") === "" && git(r.remote, "branch", "--list", "feature/*") === ""));
   await page.getByRole("button", { name: "查看 stock-service 的改动" }).click();
@@ -79,7 +81,7 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   await page.getByRole("button", { name: "确认推送 2 个仓库？" }).click();
   await until(() => mission().status === "merging", "推送");
   check("只推送有改动的仓库，同一个分支名", git(stock.remote, "branch", "--list", "feature/M-7") !== "" && git(order.remote, "branch", "--list", "feature/M-7") !== "" && git(common.remote, "branch", "--list", "feature/M-7") === "");
-  check("地图里没写的先后，按任务的依赖来", mission().order.indexOf("stock-service") < mission().order.indexOf("order-service"));
+  check("按依赖的先后交付", mission().order.indexOf("stock-service") < mission().order.indexOf("order-service"));
   await sleep(500);
   await shot("m4-merging");
   for (const [r, base] of [[stock, "release/3.10"], [order, "main"]]) {

@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { samePath } from "./git.mjs";
+import { modulesIn } from "./packages.mjs";
 
 export const FILE = path.join(".laoshi", "system.json");
 /** By convention the repository beside the others that holds a project's documents, rules and scripts. */
@@ -142,7 +143,6 @@ export function deliveryOrder(repos, tasks = []) {
 
 // ---- a draft from what the repositories say
 
-const tag = (xml, name) => new RegExp(`<${name}>\\s*([^<\\s]+)\\s*</${name}>`).exec(xml)?.[1] ?? null;
 const read = (file) => {
   try {
     return fs.readFileSync(file, "utf8").slice(0, 2_000_000);
@@ -155,25 +155,9 @@ const read = (file) => {
 async function look(git, dir) {
   const provides = [];
   const refers = []; // { id, sure, why }
-  for (const f of (await git.files(dir, ["pom.xml"])).slice(0, 200)) {
-    const xml = read(path.join(dir, f)).replace(/<!--[\s\S]*?-->/g, "").replace(/<parent>[\s\S]*?<\/parent>/, (p) => (refers.push({ id: `${tag(p, "groupId")}:${tag(p, "artifactId")}`, sure: true, why: `${f} 的 parent` }), ""));
-    const own = xml.replace(/<(dependencies|dependencyManagement|build|plugins|profiles|exclusions)>[\s\S]*<\/\1>/g, "");
-    const group = tag(own, "groupId") ?? refers.at(-1)?.id.split(":")[0];
-    if (tag(own, "artifactId")) provides.push({ id: `${group}:${tag(own, "artifactId")}`, kind: "library", file: f });
-    for (const [, d] of xml.matchAll(/<dependency>([\s\S]*?)<\/dependency>/g)) if (tag(d, "artifactId")) refers.push({ id: `${tag(d, "groupId")}:${tag(d, "artifactId")}`, sure: true, why: f });
-  }
-  for (const f of (await git.files(dir, ["package.json"])).slice(0, 100)) {
-    try {
-      const p = JSON.parse(read(path.join(dir, f)));
-      if (p.name && !p.private) provides.push({ id: p.name, kind: "library", file: f });
-      for (const id of Object.keys({ ...p.dependencies, ...p.devDependencies })) refers.push({ id, sure: true, why: f });
-    } catch {}
-  }
-  for (const f of (await git.files(dir, ["go.mod"])).slice(0, 50)) {
-    const mod = read(path.join(dir, f)).replace(/\/\/.*$/gm, "");
-    const name = /^module\s+"?([^\s"]+)/m.exec(mod)?.[1];
-    if (name) provides.push({ id: name, kind: "library", file: f });
-    for (const [, id] of mod.matchAll(/^(?:require)?\s+([\w.-]+\.[\w.-]+\/\S+)\s+v\S+/gm)) refers.push({ id, sure: true, why: f });
+  for (const m of await modulesIn(git, dir)) {
+    if (m.id) provides.push({ id: m.id, kind: "library", file: m.file });
+    refers.push(...m.refs.map((r) => ({ ...r, sure: true })));
   }
   for (const f of (await git.files(dir, ["*openapi*.y*ml", "*openapi*.json", "*swagger*.y*ml", "*swagger*.json"])).slice(0, 20)) provides.push({ id: `${path.basename(dir)}:${f}`, kind: "http", file: f });
   for (const f of (await git.files(dir, ["*.proto"])).slice(0, 50)) provides.push({ id: `${path.basename(dir)}:${f}`, kind: "http", file: f });

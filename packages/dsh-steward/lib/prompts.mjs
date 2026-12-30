@@ -44,7 +44,10 @@ const WHY = {
   conflict: "\n## 注意：解决合并冲突\n\n你的改动已经完成，但和别的任务的改动冲突了。工作目录里正处在一次未完成的合并中。逐个文件解决冲突，两边的意图都要保留，去掉所有冲突标记。不要执行 git merge --abort、git reset 或 git commit，提交由程序完成。\n",
 };
 
-export function workerPrompt({ mission, repos, task, kind, feedback, readReport }) {
+/** Changed packages from next door reach the worker's own shell only through these variables. */
+const lent = (env) => (env ? `\n## 旁边仓库改过的公共包\n\n你用到的公共包在这次变更里改过，还没有正式发布。程序运行检查时已经能用到改过的版本；你自己运行构建或测试前，先在同一条命令里设好环境变量：\n\n${bullets(Object.entries(env).map(([k, v]) => `\`${k}\` = \`${v}\``))}\n\n依赖的版本号写成旁边仓库现在的版本。\`.dsh-steward\` 目录由程序管理，不要改动，也不会提交。\n` : "");
+
+export function workerPrompt({ mission, repos, env, task, kind, feedback, readReport }) {
   const plain = mission.kind === "plain";
   return `你负责一项大任务中的一部分，需要独立完成。
 
@@ -54,7 +57,7 @@ ${WHY[kind] ?? ""}${feedback ? `\n${feedback}\n` : ""}
 ## 任务说明
 
 ${task.brief}
-${task.acceptance.length ? `\n## 验收标准\n\n${bullets(task.acceptance)}\n` : ""}${task.checks.length ? `\n## 完成后程序会运行这些检查，必须全部通过\n\n${bullets(task.checks.map((c) => `\`${c}\``))}\n` : ""}${upstream(mission, task, readReport)}${neighbours(repos)}${conventions(mission)}
+${task.acceptance.length ? `\n## 验收标准\n\n${bullets(task.acceptance)}\n` : ""}${task.checks.length ? `\n## 完成后程序会运行这些检查，必须全部通过\n\n${bullets(task.checks.map((c) => `\`${c}\``))}\n` : ""}${upstream(mission, task, readReport)}${neighbours(repos)}${lent(env)}${conventions(mission)}
 ## 规则
 
 ${bullets(
@@ -72,7 +75,7 @@ ${bullets(
 ${REPORT}`;
 }
 
-export function reviewerPrompt({ mission, repos, task, base, stat, again }) {
+export function reviewerPrompt({ mission, repos, env, task, base, stat, again }) {
   const shown = stat.files.slice(0, 60).map((f) => `- ${f.file}（+${f.add} -${f.del}）`);
   return `你是独立评审，判断一项改动能不能合并。改动不是你写的，也不要相信执行者的自述，只看代码和你亲自验证的结果。
 ${again ? "\n上一次评审没有给出可以识别的结论。这次务必以规定的 json 代码块结尾。\n" : ""}
@@ -94,7 +97,7 @@ ${bullets(task.acceptance)}
 ${shown.join("\n")}${stat.files.length > shown.length ? `\n- …另有 ${stat.files.length - shown.length} 个文件` : ""}
 
 ${task.checks.length ? `程序已经运行并通过：${task.checks.map((c) => `\`${c}\``).join("、")}\n` : "这项任务没有配置自动检查，请你自己运行相关测试。\n"}
-${mission.conventions ? `## 项目约定\n\n${mission.conventions}\n\n` : ""}${neighbours(repos, true).trimStart()}${repos ? "\n" : ""}## 怎么评
+${mission.conventions ? `## 项目约定\n\n${mission.conventions}\n\n` : ""}${neighbours(repos, true).trimStart()}${lent(env)}${repos ? "\n" : ""}## 怎么评
 
 1. 逐条核对验收标准，每一条都要在代码里或运行结果里找到依据。
 2. 找真正的问题：结果错误、边界情况、破坏已有行为、安全问题。

@@ -20,6 +20,7 @@ import { deliveryOrder, matches, SPECS } from "./system.mjs";
 import { contractText, normalizeContracts } from "./contracts.mjs";
 import { compare, INTERFACE_FILES, read, unanswered, withTypes } from "./interfaces.mjs";
 import { secretsAdded } from "./secrets.mjs";
+import { dropLinks, goWork, installCommand, LENT, lentDir, localRepository, markTouched, mavenOptions, modulesIn, neededBy } from "./packages.mjs";
 import { checkFeedback, readVerdict, readWorkerReport, reviewerPrompt, reviewFeedback, workerPrompt } from "./prompts.mjs";
 
 export const DEFAULTS = {
@@ -894,10 +895,11 @@ export class Engine {
 
   async phase_work(m, t, entry) {
     const kind = t.next;
+    const env = t.writes ? await this.lend(m, t.repo, t.tree?.path, entry.controller.signal) : null;
     const r = await this.agentTurn(m, t, entry, {
       role: t.role,
       kind,
-      prompt: workerPrompt({ mission: m, repos: this.around(m, t), task: t, kind, feedback: t.feedback, readReport: (id) => this.store.readReport(m, id) }),
+      prompt: workerPrompt({ mission: m, repos: this.around(m, t), env, task: t, kind, feedback: t.feedback, readReport: (id) => this.store.readReport(m, id) }),
     });
     if (!r) return; // a fault, already dealt with
     const h = holderOf(m, t);
@@ -950,8 +952,9 @@ export class Engine {
     const base = await this.git.mergeBase(t.tree, "HEAD", holderOf(m, t).branch);
     const stat = await this.git.diffStat(t.tree, base);
     let verdict = null;
+    const env = await this.lend(m, t.repo, t.tree.path, entry.controller.signal);
     for (let i = 0; i < 2 && !verdict; i++) {
-      const r = await this.agentTurn(m, t, entry, { role: "reviewer", kind: "review", prompt: reviewerPrompt({ mission: m, repos: this.around(m, t), task: t, base, stat, again: i > 0 }) });
+      const r = await this.agentTurn(m, t, entry, { role: "reviewer", kind: "review", prompt: reviewerPrompt({ mission: m, repos: this.around(m, t), env, task: t, base, stat, again: i > 0 }) });
       await this.git.discard(t.tree, this.config.links); // a reviewer changes nothing
       if (!r) return;
       verdict = readVerdict(r.text);
@@ -1211,10 +1214,11 @@ export class Engine {
     const results = [];
     const trial = commands.length && this.trials.get(m.id)?.done;
     if (trial) await Promise.race([trial, new Promise((r) => signal.addEventListener("abort", r, { once: true }))]);
+    const env = commands.length ? await this.lend(m, h?.name, cwd, signal) : null;
     for (const command of commands) {
       if (signal.aborted) throw new Leave();
       const started = Date.now();
-      const r = await this.ports.run({ mission: m, command, cwd, signal, timeoutMs: this.config.checkTimeoutMinutes * 60_000 });
+      const r = await this.ports.run({ mission: m, command, cwd, signal, timeoutMs: this.config.checkTimeoutMinutes * 60_000, ...(env ? { env } : {}) });
       if (signal.aborted) throw new Leave();
       results.push({ command, ok: r.ok, code: r.code, timedOut: Boolean(r.timedOut), ms: Date.now() - started, tail: tail(r.output ?? "") });
       keep(results);
@@ -1232,6 +1236,114 @@ export class Engine {
     }
     keep(results);
     return null;
+  }
+
+  // ---- packages changed here and used next door
+
+  /** The packages of every repository of the change, as merged so far, marked where the change touched them. */
+  async packages(m) {
+    const all = [];
+    for (const r of m.repos) {
+      const files = r.at === r.baseCommit ? [] : (await this.git.diffStat(r.repo, r.baseCommit, r.at)).files.map((f) => f.file);
+      all.push(...markTouched(await modulesIn(this.git, r.tree.path), files).map((x) => ({ ...x, repo: r.name, at: path.join(r.tree.path, x.dir) })));
+    }
+    return all;
+  }
+
+  /**
+   * Puts the changed packages that repository `name` uses within reach of the worktree at `cwd`; without
+   * a name, those that any repository uses from another. Returns the environment that makes the
+   * build tools look there, or null when nothing is needed.
+   */
+  async lend(m, name, cwd, signal) {
+    if (!m.repos) return null;
+    // One at a time: what is being installed for one task must not be copied half done for another.
+    return this.locked(`packages:${m.id}`, async () => {
+      if (signal.aborted) throw new Leave();
+      const all = await this.packages(m);
+      const roots = name ? (await modulesIn(this.git, cwd)).map((x) => ({ ...x, repo: name, at: path.join(cwd, x.dir) })) : all;
+      const needed = name ? neededBy(roots, all) : m.repos.flatMap((r) => neededBy(all.filter((x) => x.repo === r.name), all)).filter((x, i, l) => l.indexOf(x) === i);
+      const env = {};
+      const jars = needed.filter((x) => x.kind === "maven");
+      if (jars.length) {
+        let ready = true;
+        for (const x of jars) ready &&= await this.install(m, x, all, signal);
+        if (ready) env.MAVEN_OPTS = await this.borrow(m, jars, cwd);
+      }
+      const go = needed.filter((x) => x.kind === "go");
+      if (go.length) {
+        env.GOWORK = path.join(lentDir(cwd), "steward.work");
+        // The copies in `cwd` come first: a repository's own module may also be needed by what it uses.
+        const own = roots.filter((x) => x.kind === "go");
+        fs.rmSync(env.GOWORK, { force: true });
+        fs.writeFileSync(env.GOWORK, goWork([...own, ...go.filter((x) => !own.some((o) => o.id === x.id))]));
+      }
+      return Object.keys(env).length ? env : null;
+    });
+  }
+
+  /** Builds one changed package where its repository is merged, into that worktree's own Maven repository. False when there is no Maven to do it with. */
+  async install(m, x, all, signal) {
+    const r = m.repos.find((y) => y.name === x.repo);
+    const mine = all.filter((y) => y.repo === r.name);
+    return this.locked(`merge:${m.id}:${r.repo}`, async () => {
+      const store = path.join(r.tree.path, LENT, "m2");
+      if (r.installed?.at === r.at && r.installed.ids.includes(x.id) && fs.existsSync(store)) return true;
+      const run = (command, env) => this.ports.run({ mission: m, command, cwd: r.tree.path, signal, timeoutMs: this.config.checkTimeoutMinutes * 60_000, ...(env ? { env } : {}) });
+      // The project's own Maven when its checks use that one.
+      const wrapped = [...r.checks, ...(r.taskChecks ?? [])].some((c) => /\bmvnw\b/.test(c));
+      const mvn = !wrapped ? "mvn" : process.platform === "win32" ? "mvnw.cmd" : "sh ./mvnw";
+      this.personal ??= new Map();
+      if (!this.personal.has(mvn)) {
+        const said_ = (await run(`${mvn} -X -B -N validate`)).output ?? "";
+        if (signal.aborted) throw new Leave();
+        const found = localRepository(said_);
+        if (!found) {
+          // The work itself may do without; that its checks saw the released package is said with the result.
+          if (!m.noMaven) this.event(m, `运行不了 ${mvn}，改过的公共包没有提供给使用方：${tail(said_.trim(), 300)}`, { level: "warn" });
+          m.noMaven = true;
+          return false;
+        }
+        this.personal.set(mvn, found);
+      }
+      delete m.noMaven;
+      r.mavenHome = this.personal.get(mvn);
+      const command = installCommand(x, mine, mvn);
+      const done = await run(command, { MAVEN_OPTS: await this.borrow(m, neededBy([x], all).filter((y) => y.kind === "maven" && y.repo !== r.name), r.tree.path, r) });
+      if (signal.aborted) throw new Leave();
+      await this.git.discard(r.tree, this.config.links, r.at);
+      if (!done.ok) throw new Error(`公共包 ${x.id}（${r.name}）没有构建成功，用到它的仓库不能编译。命令 \`${command}\` ${done.timedOut ? "超时" : `退出码 ${done.code}`}：\n${tail(done.output ?? "", 1500)}`);
+      r.installed = { at: r.at, ids: [...(r.installed?.at === r.at ? r.installed.ids : []), x.id] };
+      this.event(m, `${r.name}：公共包 ${x.id} 已提供给这次变更里的使用方`);
+      this.save(m);
+      return true;
+    });
+  }
+
+  /** Copies installed packages into the Maven repository of a worktree, and returns the settings to use it. */
+  async borrow(m, jars, tree, self = null) {
+    const lentTo = lentDir(tree);
+    const own = path.join(lentTo, "m2");
+    if (fs.lstatSync(own, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(own);
+    fs.mkdirSync(own, { recursive: true });
+    const from = m.repos.filter((r) => jars.some((x) => x.repo === r.name));
+    const list = path.join(lentTo, "m2.json");
+    let had = {};
+    try {
+      had = JSON.parse(fs.readFileSync(list, "utf8"));
+    } catch {}
+    for (const r of from) {
+      const store = path.join(r.tree.path, LENT, "m2");
+      const now_ = JSON.stringify(r.installed);
+      // With an old Maven this holds everything it downloaded, so not again for every check.
+      if (store === own || had[r.name] === now_) continue;
+      dropLinks(own); // this runs outside the sandbox: a link a worker left there would lead the copy elsewhere
+      await fs.promises.cp(store, own, { recursive: true, force: true });
+      had[r.name] = now_;
+    }
+    fs.rmSync(list, { force: true });
+    fs.writeFileSync(list, JSON.stringify(had));
+    return mavenOptions(own, (self ?? from.find((r) => r.mavenHome))?.mavenHome);
   }
 
   // ---- the mission as a whole
@@ -1303,13 +1415,26 @@ export class Engine {
       for (const k of Object.keys(sum)) sum[k] += r.stat[k];
     }
     m.stat = sum;
+    if (m.repos) m.shared = await this.sharedPackages(m).catch((e) => void this.log({ mission: m.id, packages: String(e?.message ?? e) }));
     if (m.repos) m.interfaces = await this.interfaces(m).catch((e) => ({ repos: [], calls: [], error: String(e?.message ?? e).slice(0, 300) }));
+  }
+
+  /** Packages this change touched that another of its repositories uses: they are released before that one is merged. */
+  async sharedPackages(m) {
+    const all = await this.packages(m);
+    const out = [];
+    for (const x of all.filter((y) => y.touched && y.id)) {
+      const users = m.repos.filter((r) => r.name !== x.repo && neededBy(all.filter((y) => y.repo === r.name), all).includes(x)).map((r) => r.name);
+      if (users.length) out.push({ id: x.id, kind: x.kind, version: x.version, repo: x.repo, users });
+    }
+    return out;
   }
 
   /** What the checks could not show; said with the result, never left out. */
   unproven(m) {
     const out = holders(m).flatMap((r) => [...(r.lastChecks ?? []).filter((c) => c.before).map((c) => `${m.repos ? `${r.name}：` : ""}\`${c.command}\` 改动之前就没通过，证明不了没有影响`), ...(m.repos && !r.checks.length ? [`${r.name}：没有配置检查命令`] : [])]);
     if (m.repos && !m.checks.length) out.push("没有把几个仓库连起来验证过");
+    for (const x of m.shared ?? []) out.push(`${x.repo} 的公共包 ${x.id}${x.version && !x.version.includes("$") ? ` ${x.version}` : ""} 还没有正式发布。${x.kind === "npm" || (x.kind === "maven" && m.noMaven) ? `${x.users.join("、")} 检查时用的是已发布的旧版本` : "检查时用的是这次变更里的版本"}。先按你们的流程发布它，${x.users.join("、")} 改用发布后的版本号，再合并`);
     for (const r of m.interfaces?.repos ?? []) out.push(...r.breaks.map((b) => `${r.name} 的接口不兼容：${b}`), ...r.unknown.slice(0, 8).map((u) => `${r.name} 的接口不能确定：${u}`));
     out.push(...(m.interfaces?.calls ?? []).map((c) => `调用对不上：${c}`));
     if (m.interfaces?.error) out.push(`接口没有比较成：${m.interfaces.error}`);
@@ -1379,7 +1504,11 @@ export class Engine {
     // The links to the neighbours first: nothing may walk through them into another repository.
     if (m.repos && holder !== h) for (const r of [...m.repos, ...shelf(m)]) if (r !== h) fs.rmSync(path.join(path.dirname(tree.path), r.dir), { force: true });
     await this.locked(`repo:${h.repo}`, () => this.git.removeWorktree(h.repo, tree, this.config.links), { nested: m.status === "delivered" && !m.repos });
-    if (m.repos) try { fs.rmdirSync(path.dirname(tree.path)); } catch {} // empty by now, unless other repositories are still there
+    if (m.repos) try {
+      const around = path.dirname(tree.path);
+      if (fs.readdirSync(around).every((n) => n === LENT)) fs.rmSync(path.join(around, LENT), { recursive: true, force: true });
+      fs.rmdirSync(around);
+    } catch {} // empty by now, unless other repositories are still there
     holder.tree = null;
   }
   /** A cancelled task's half-done work stays on its branch; only the directory goes. */
