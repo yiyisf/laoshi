@@ -19,6 +19,21 @@ const taskSchema = {
   },
 };
 
+const contractSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "title", "provider", "consumers", "detail", "compat"],
+  properties: {
+    id: { type: "string", description: "小写英文短名" },
+    title: { type: "string" },
+    provider: { type: "string", description: "提供方仓库" },
+    consumers: { type: "array", items: { type: "string" }, description: "使用方仓库" },
+    detail: { type: "string", description: "改动前后各是什么：路径、字段、类型、是否必填、默认值、出错时怎样；附一个真实的示例，两边都用它做测试数据" },
+    compat: { type: "string", enum: ["compatible", "breaking", "unknown"], description: "没有改的使用方还能不能照常工作" },
+    transition: { type: "string", description: "不是 compatible 时必填：上线过程中新旧版本并存时怎么办" },
+  },
+};
+
 const output = {
   schema: { type: "object", additionalProperties: false, required: ["mission", "text"], properties: { mission: { type: "string" }, text: { type: "string" } } },
   render: (_args, value) => [{ type: "text", text: value.text }],
@@ -74,6 +89,8 @@ export function apply(ctx) {
             },
           },
         },
+        contracts: { type: "array", items: contractSchema, description: "仓库之间的约定：接口、消息、表结构、公共包。写了以后程序会弹窗请用户确认，再原样交给两边的执行者和评审" },
+        unaffected: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "why"], properties: { name: { type: "string" }, why: { type: "string", description: "依据，写出文件" } } }, description: "地图里用到了要改的仓库、但判断为不受影响的仓库" },
         branch: { type: "string", description: "各仓库共用的工作分支名，按用户的习惯起，如 feature/需求号-短名；只在写了 repos 时有用" },
         tasks: { type: "array", items: taskSchema },
         priority: { type: "string", enum: ["high", "normal", "low"], description: "几份任务单同时进行时谁先用执行者，默认 normal" },
@@ -100,11 +117,12 @@ export function apply(ctx) {
         mission: { type: "string", description: "任务单编号，只有一份时可省略" },
         action: {
           type: "string",
-          enum: ["add_tasks", "retry", "message", "cancel_task", "pause", "resume", "cancel_mission", "set_priority", "archive", "check_merged", "mark_merged"],
-          description: "set_priority 调整先后；archive 归档已结束的任务单；add_tasks 追加任务（可依赖已有任务）；retry 让卡住的任务带着 message 里的答复重做；message 给正在工作的执行者补充说明；cancel_task 取消任务和依赖它的任务；pause 不再开始新的工作；cancel_mission 停掉整份任务单；check_merged 马上到远程核对推送的分支合并了没有；mark_merged 把一个仓库（写 repo）标记为已合并，只在程序核对不出来而用户明确说已经合并时用",
+          enum: ["add_tasks", "retry", "message", "cancel_task", "pause", "resume", "cancel_mission", "set_priority", "archive", "check_merged", "mark_merged", "change_contract"],
+          description: "set_priority 调整先后；archive 归档已结束的任务单；add_tasks 追加任务（可依赖已有任务）；retry 让卡住的任务带着 message 里的答复重做；message 给正在工作的执行者补充说明；cancel_task 取消任务和依赖它的任务；pause 不再开始新的工作；cancel_mission 停掉整份任务单；check_merged 马上到远程核对推送的分支合并了没有；mark_merged 把一个仓库（写 repo）标记为已合并，只在程序核对不出来而用户明确说已经合并时用；change_contract 修改或增加一条约定（写 contract，整条写全），会弹窗请用户确认，并通知正在做的两边",
         },
         task: { type: "string" },
         repo: { type: "string" },
+        contract: contractSchema,
         message: { type: "string" },
         priority: { type: "string", enum: ["high", "normal", "low"] },
         tasks: { type: "array", items: taskSchema },

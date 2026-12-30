@@ -31,7 +31,7 @@ function upstream(mission, task, readReport) {
 function neighbours(repos, reviewing = false) {
   if (!repos) return "";
   const mine = repos.find((r) => r.mine);
-  return `\n## 这次变更涉及几个仓库\n\n你在 **${mine.name}** 里工作（当前目录）。其他仓库就在旁边，里面是这次变更到目前为止的代码，${reviewing ? "可以读来核对两边是否一致" : "只能读"}：\n\n${bullets(repos.filter((r) => !r.mine).map((r) => `${r.name}：\`../${r.dir}\`${r.role ? `（${r.role}）` : ""}`))}\n${reviewing ? "\n这个仓库改了对外的接口、消息、表结构或公共类时，核对旁边的使用方会不会因此出错；只看你这边是否兼容，对方还没改完不算问题。\n" : "\n不要修改其他仓库。发现那边也要改，或者和说明里的约定对不上时，用 blocked 说明要改什么、为什么，不要自己绕过去。\n"}${mine.notes ? `\n### ${mine.name} 的约定\n\n${mine.notes}\n` : ""}`;
+  return `\n## 这次变更涉及几个仓库\n\n你在 **${mine.name}** 里工作（当前目录）。其他仓库就在旁边，里面是这次变更到目前为止的代码，${reviewing ? "可以读来核对两边是否一致" : "只能读"}：\n\n${bullets(repos.filter((r) => !r.mine).map((r) => `${r.name}：\`../${r.dir}\`${r.role ? `（${r.role}）` : ""}`))}\n${reviewing ? "\n这个仓库改了对外的接口、消息、表结构或公共类时，核对旁边的使用方会不会因此出错；只看你这边是否兼容，对方还没改完不算问题。\n" : "\n不要修改其他仓库。发现那边也要改，或者和说明里的约定对不上时，用 blocked 说明要改什么、为什么，不要自己绕过去。\n"}${repos.some((r) => r.specs && !r.mine) ? `\n\`../${repos.find((r) => r.specs).dir}\` 是整个项目的资料库。先看目录，只读和这项任务有关的。资料可能过期或不全：和代码不一致时，以代码为现状，并写进 ${reviewing ? "findings（minor）" : "summary"}。\n` : ""}${mine.specs ? "\n这个仓库是整个项目的资料库。优先补充原有文档，不另起一份；只写以后还会用到的内容。密码、密钥和带密码的地址不能明文写入，只写配置项的名字、用途和向谁申请。\n" : ""}${repos.contracts?.length ? `\n### 仓库之间的约定（用户已确认）\n\n${repos.contracts.map((c) => `**你是${c.side}。**${c.text}`).join("\n\n")}\n\n${reviewing ? "逐条核对实现和约定一致，不一致就是 blocker。" : "严格按约定做。发现约定有问题时，用 blocked 说明，不要自己改。"}\n` : ""}${mine.notes ? `\n### ${mine.name} 的约定\n\n${mine.notes}\n` : ""}`;
 }
 
 const conventions = (mission) => (mission.conventions ? `\n## 项目约定\n\n${mission.conventions}\n` : "");

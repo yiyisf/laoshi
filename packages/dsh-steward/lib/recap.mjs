@@ -1,4 +1,5 @@
 // A finished mission as one Markdown document: to keep, to send, to learn from.
+import { COMPAT } from "./contracts.mjs";
 import { DELIVERY, MISSION_STATUS, STATUS } from "./engine.mjs";
 
 const minutes = (from, to) => (from && to ? `${Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 60_000))} 分钟` : "—");
@@ -12,6 +13,7 @@ export function recap(m, { names, tokens }) {
     out.push("", "## 仓库", "", `工作分支：\`${m.workBranch}\``, "", "| 仓库 | 从哪开始 | 改动 | 检查 | 交付 |", "| --- | --- | --- | --- | --- |");
     for (const r of (m.order ?? []).map((n) => m.repos.find((x) => x.name === n))) out.push(`| ${r.name} | ${r.baseBranch} ${r.baseCommit?.slice(0, 8) ?? ""} | ${r.stat?.files ? `${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}` : "—"} | ${cell((r.lastChecks ?? []).map((c) => `\`${c.command}\` ${c.ok ? "通过" : c.before ? "改动前就没通过" : "没通过"}`).join("；")) || "没有配置"} | ${r.delivery ? DELIVERY[r.delivery.state] : "—"} |`);
   }
+  if (m.contracts?.length) out.push("", "## 仓库之间的约定", "", ...m.contracts.flatMap((c) => [`### ${c.title}`, "", `${c.provider} 提供，${c.consumers.join("、")} 使用。${COMPAT[c.compat]}${c.transition ? `；过渡办法：${c.transition}` : ""}`, "", c.detail, ""]));
   out.push("", "## 任务", "", "| 任务 | 结果 | 轮次 | 改动 | 说明 |", "| --- | --- | --- | --- | --- |");
   for (const t of m.tasks) out.push(`| ${cell(t.title)} | ${STATUS[t.status]} | ${Math.max(1, ...t.attempts.map((a) => a.round))} | ${t.stat ? `+${t.stat.add} -${t.stat.del}` : "—"} | ${cell(t.summary)} |`);
   const back = m.tasks.flatMap((t) => t.attempts.filter((a) => a.outcome === "不通过").map((a) => ({ t, a })));

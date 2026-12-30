@@ -95,7 +95,7 @@ test("a draft is made from build files, interface files and code; it holds no ad
   map.repos.common = { ...map.repos["mall-common"], provides: [{ id: "mine", kind: "file" }] };
   delete map.repos["mall-common"];
   saveSystem(s.dir, map);
-  const again = await draftSystem(git, s.dir, readMap(s.dir));
+  const again = await draftSystem(git, s.dir, readMap(findSystem(s.dir), s.dir));
   assert.equal(again.map.repos["order-service"].role, "下单");
   assert.deepEqual(Object.keys(again.map.repos).sort(), ["common", "gateway", "order-service", "stock-service"]);
   assert.deepEqual(again.map.repos.common.provides.map((p) => p.id), ["mine", "com.mall:mall-common"]);

@@ -5,7 +5,7 @@
 //   - a worktree is addressed by the git directory recorded when it was created, never through the
 //     `.git` file inside it (a worker could point that file at a repository of its own);
 //   - hooks are off (`core.hooksPath` may be a tracked directory such as .husky), and so is fsmonitor.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -219,6 +219,30 @@ export function createGit({ noHooksDir }) {
     async grep(repo, pattern, globs) {
       const r = await raw(repo, ["grep", "-I", "-E", "--no-color", "-e", pattern, "--", ...globs.map((g) => `:(glob)**/${g}`)], { timeout: 20_000 });
       return r.out.split("\n").filter(Boolean).slice(0, 400).map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
+    },
+    /** Contents of the files of a commit that `wanted` picks, as [path, text]; null when there are too many. */
+    async readFiles(repo, commit, wanted, max = 12_000) {
+      const names = (await git(repo, "ls-tree", "-r", "-z", "--name-only", commit)).split("\0").filter((n) => n && !n.includes("\n") && wanted(n));
+      if (names.length > max) return null;
+      if (!names.length) return [];
+      const out = await new Promise((resolve, reject) => {
+        const p = spawn("git", [...SAFE, "cat-file", "--batch"], { cwd: repo, env: cleanEnv(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+        const chunks = [];
+        p.stdout.on("data", (c) => chunks.push(c));
+        p.on("error", reject);
+        p.on("close", () => resolve(Buffer.concat(chunks)));
+        p.stdin.on("error", () => {});
+        p.stdin.end(names.map((n) => `${commit}:${n}\n`).join(""));
+      });
+      const files = [];
+      for (let at = 0, i = 0; i < names.length && at < out.length; i++) {
+        const eol = out.indexOf(10, at);
+        const size = Number(/ blob (\d+)$/.exec(out.toString("utf8", at, eol))?.[1] ?? NaN);
+        if (Number.isNaN(size)) { at = eol + 1; continue; } // a link or a submodule
+        if (size < 1_000_000) files.push([names[i], out.toString("utf8", eol + 1, eol + 1 + size)]);
+        at = eol + 1 + size + 1;
+      }
+      return files;
     },
     files: async (repo, globs) => (await git(repo, "ls-files", "--", ...globs.map((g) => `:(glob)**/${g}`))).split("\n").filter(Boolean),
   };

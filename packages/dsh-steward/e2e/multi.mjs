@@ -27,25 +27,30 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   const common = make(dir, "mall-common", { "pom.xml": pom("mall-common") });
   const stock = make(dir, "stock-service", { "pom.xml": pom("stock-service", "mall-common"), "api.json": '{ "get": "/stock" }\n' }, ["release/3.9", "release/3.10"]);
   const order = make(dir, "order-service", { "pom.xml": pom("order-service", "mall-common"), "order.js": "export const url = (id) => `/stock?id=${id}`;\n" });
+  const specs = make(dir, "project-specs", { "README.md": "# 商城资料\n\n- 库存.md\n", "库存.md": "仓库编号由 WMS 分配，形如 WH-01。\n" });
   const { text, say, open } = hands({ page, until, sleep });
   const allow = page.getByRole("button", { name: /^允许/ }).first();
 
   await open(dir);
   await say("先扫描仓库，看看有哪些");
   await allow.waitFor({ timeout: 20_000 });
-  const file = path.join(dir, ".laoshi", "system.json");
+  const file = path.join(specs.at, ".laoshi", "system.json");
   check("地图保存前请用户批准", !fs.existsSync(file));
   await shot("m1-map");
   await allow.click();
   await until(() => fs.existsSync(file), "地图保存");
   const map = JSON.parse(fs.readFileSync(file, "utf8"));
-  check("地图从构建文件里认出依赖", map.repos["order-service"].consumes?.[0] === "com.mall:mall-common" && Object.keys(map.repos).length === 3);
-  await until(async () => (await text()).includes("共 3 个仓库"), "总管答复");
+  check("有资料库时地图存在里面，从构建文件里认出依赖", map.repos["order-service"].path === "../order-service" && map.repos["order-service"].consumes?.[0] === "com.mall:mall-common" && Object.keys(map.repos).length === 4);
+  await until(async () => (await text()).includes("共 4 个仓库"), "总管答复");
 
   await say("库存接口要能按仓库编号查，订单也用上");
   await until(async () => (await text()).includes("请选一条开始"), "总管问基线");
   check("动态版本分支按版本号列出，由用户选", /release\/3\.10、release\/3\.9/.test(await text()));
   await say("从 release/3.10 开始");
+  await allow.waitFor({ timeout: 20_000 });
+  check("约定先请用户确认，确认前不建分支", !mission() && /warehouse/.test(await text()) && git(stock.at, "branch", "--list", "feature/*") === "");
+  await shot("m1b-contract");
+  await allow.click();
   await until(() => mission()?.repos, "多仓库任务单");
   await until(async () => (await page.locator(".stw-card li").count()) === 2, "任务卡");
   await page.locator(".stw-strip").getByRole("button", { name: "查看" }).click();
@@ -60,6 +65,9 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   check("每个仓库从各自的分支开始", repo("stock-service").baseBranch === "release/3.10" && repo("order-service").baseBranch === "main");
   check("旁边的仓库只能读", !fs.existsSync(path.join(repo("stock-service").tree.path, "stray")), m.tasks[1].attempts.map((a) => `${a.role}:${a.outcome}`).join(" "));
   check("改动前就没通过的检查单独说明，不拦住工作", repo("order-service").lastChecks.some((c) => !c.ok && c.before) && /改动前就没通过/.test(await page.locator(".stw-repos").innerText()));
+  const told = modelCalls().filter((c) => c.who === "worker").map((c) => c.prompt ?? "").join("\n");
+  check("两边的执行者拿到同一份约定，并知道资料库在哪", /你是提供方[\s\S]*warehouse/.test(told) && /你是使用方[\s\S]*warehouse/.test(told) && /\.\.\/project-specs/.test(told));
+  check("执行者能读到资料库", modelCalls().some((c) => c.who === "worker" && /WH-01/.test(c.last)));
   check("联合检查在并排的目录里通过", m.lastChecks?.every((c) => c.ok));
   check("交付之前仓库和远程都没有变化", [common, stock, order].every((r) => git(r.at, "status", "--porcelain") === "" && git(r.remote, "branch", "--list", "feature/*") === ""));
   await page.getByRole("button", { name: "查看 stock-service 的改动" }).click();
@@ -85,7 +93,7 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   }
   await until(() => mission().status === "delivered", "全部合并后结束");
   check("平台上压缩合并后能核对出来，任务单结束", true);
-  check("没有留下工作区和本地分支", [common, stock, order].every((r) => git(r.at, "worktree", "list").split("\n").length === 1 && git(r.at, "branch", "--list", "feature/*", "steward/*") === ""));
+  check("没有留下工作区和本地分支", [common, stock, order, specs].every((r) => git(r.at, "worktree", "list").split("\n").length === 1 && git(r.at, "branch", "--list", "feature/*", "steward/*") === ""));
   await sleep(500);
   await shot("m5-done");
   await page.emulateMedia({ colorScheme: "dark" });

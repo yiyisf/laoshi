@@ -390,6 +390,9 @@ window.__ModuleLoader__.load({
             h("td", null, work(r)), h("td", null, checks(r)),
             h("td", null, r.stat?.files ? h("button", { type: "button", className: "stw-link", onClick: () => onDiff(r.name), "aria-label": `查看 ${r.name} 的改动` }, `${r.stat.files} 个文件 +${r.stat.add} −${r.stat.del}`) : "—"),
             h("td", null, out(r)))))),
+        m.interfaces?.repos.concat({ name: "", breaks: [], unknown: [] }).some((r) => r.breaks.length || r.unknown.length) || m.interfaces?.calls.length || m.interfaces?.error ? h("details", { className: "stw-fold", open: m.interfaces.repos.some((r) => r.breaks.length) || m.interfaces.calls.length > 0 }, h("summary", null, "接口和改动前比较"), h("ul", null,
+          m.interfaces.repos.flatMap((r) => [...r.breaks.map((x) => ["blocked", `${r.name} 不兼容：${x}`]), ...r.unknown.map((x) => ["waiting", `${r.name} 不能确定：${x}`])]).concat(m.interfaces.calls.map((x) => ["blocked", `调用对不上：${x}`]), m.interfaces.error ? [["waiting", `没有比较成：${m.interfaces.error}`]] : []).slice(0, 60).map(([status, x], i) => h("li", { key: i, className: "stw-row" }, h(Mark, { status, size: 14 }), h("span", null, x))))) : null,
+        m.contracts.length > 0 && h("details", { className: "stw-fold" }, h("summary", null, `仓库之间的约定（${m.contracts.length} 条，已确认）`), m.contracts.map((c) => h("section", { key: c.id }, h("b", null, c.title), h("small", null, ` ${c.provider} → ${c.consumers.join("、")} · ${{ compatible: "兼容", breaking: "不兼容", unknown: "不能确定是否兼容" }[c.compat]}`), h("pre", { className: "stw-pre" }, `${c.detail}${c.transition ? `\n过渡办法：${c.transition}` : ""}`)))),
         h("p", { className: "stw-row" }, h("span", null, "工作分支 ", h("code", null, m.workBranch)), h("span", { className: "stw-gap" }),
           m.status === "merging" && h("small", null, m.lastChecked ? `${m.lastChecked.error ? `核对出错：${m.lastChecked.error.slice(0, 200)}` : `${ago(m.lastChecked.at)}核对过`}` : "每 5 分钟核对一次"),
           m.status === "merging" && h(Btn, { disabled: busy, onClick: () => run(() => act("merged", m.id)) }, busy ? "正在核对…" : "现在核对")),
@@ -768,6 +771,7 @@ window.__ModuleLoader__.load({
 .stw-facts{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:12px;color:var(--l3);font-variant-numeric:tabular-nums}
 .stw-note{padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--c) 9%,transparent)}.stw-note>b{color:var(--c)}.stw-note p{margin:2px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
 .stw-repos{flex:none;padding:4px 14px 8px;border:1px solid var(--line);border-radius:12px;overflow-x:auto}.stw-repos table{width:100%;border-collapse:collapse}.stw-repos th,.stw-repos td{padding:7px 12px 7px 0;text-align:left;white-space:nowrap;font-weight:400;border-bottom:1px solid var(--line)}.stw-repos thead th{font-size:12px;color:var(--l3)}.stw-repos tbody th{font-weight:500}.stw-repos p{padding-top:8px;min-height:36px}.stw-repos a{color:var(--run)}.stw-repos em{font-size:12px;color:var(--warn)}
+.stw-repos details{padding-top:8px}.stw-repos summary{cursor:pointer}.stw-repos section{padding-top:8px}.stw-repos li{align-items:flex-start;padding:2px 0;white-space:normal;overflow-wrap:anywhere}
 .stw-repo{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stw-body{flex:1;display:flex;min-height:260px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .stw-canvas{flex:1;min-width:0;display:flex;overflow:auto;background:radial-gradient(circle,color-mix(in srgb,var(--l3) 26%,transparent) 1px,transparent 1px) 0 0/20px 20px}
