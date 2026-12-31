@@ -95,6 +95,7 @@ export function apply(ctx) {
         tasks: { type: "array", items: taskSchema },
         priority: { type: "string", enum: ["high", "normal", "low"], description: "几份任务单同时进行时谁先用执行者，默认 normal" },
         after: { type: "string", description: "要等哪份任务单合并后再开始，写它的编号。这份工作建立在那份的结果上、或两份会改同一批文件时用" },
+        services: { type: "array", items: { type: "string" }, description: "运行最后的 checks 之前，在本机启动哪些仓库的服务（仓库名，地图里要有 run）。只写这次改动的服务和它们之间要连起来的；没写的依赖用共享开发环境。程序会先请用户同意。checks 里用环境变量 <仓库名大写、连字符换成下划线>_URL 得到地址，如 STOCK_SERVICE_URL" },
         checks: { type: "array", items: { type: "string" }, description: "全部任务合在一起后再运行的检查，如完整测试。写了 repos 时，在各仓库并排放着的上级目录里运行，用来验证它们连起来能不能用" },
       },
     },
@@ -117,8 +118,8 @@ export function apply(ctx) {
         mission: { type: "string", description: "任务单编号，只有一份时可省略" },
         action: {
           type: "string",
-          enum: ["add_tasks", "retry", "message", "cancel_task", "pause", "resume", "cancel_mission", "set_priority", "archive", "check_merged", "mark_merged", "change_contract"],
-          description: "set_priority 调整先后；archive 归档已结束的任务单；add_tasks 追加任务（可依赖已有任务）；retry 让卡住的任务带着 message 里的答复重做；message 给正在工作的执行者补充说明；cancel_task 取消任务和依赖它的任务；pause 不再开始新的工作；cancel_mission 停掉整份任务单；check_merged 马上到远程核对推送的分支合并了没有；mark_merged 把一个仓库（写 repo）标记为已合并，只在程序核对不出来而用户明确说已经合并时用；change_contract 修改或增加一条约定（写 contract，整条写全），会弹窗请用户确认，并通知正在做的两边",
+          enum: ["add_tasks", "retry", "message", "cancel_task", "pause", "resume", "recheck", "cancel_mission", "set_priority", "archive", "check_merged", "mark_merged", "change_contract"],
+          description: "set_priority 调整先后；archive 归档已结束的任务单；recheck 任务都做完、但停在最后检查时，环境修好以后只重新运行检查；add_tasks 追加任务（可依赖已有任务）；retry 让卡住的任务带着 message 里的答复重做；message 给正在工作的执行者补充说明；cancel_task 取消任务和依赖它的任务；pause 不再开始新的工作；cancel_mission 停掉整份任务单；check_merged 马上到远程核对推送的分支合并了没有；mark_merged 把一个仓库（写 repo）标记为已合并，只在程序核对不出来而用户明确说已经合并时用；change_contract 修改或增加一条约定（写 contract，整条写全），会弹窗请用户确认，并通知正在做的两边",
         },
         task: { type: "string" },
         repo: { type: "string" },
@@ -153,7 +154,7 @@ export function apply(ctx) {
       required: ["action"],
       properties: {
         action: { type: "string", enum: ["show", "scan", "save"] },
-        map: { type: "object", additionalProperties: true, description: "save 时写整份地图，格式和 scan 给出的一样。每个仓库还可以写 role（负责什么）、notes（约定）、branches.base（固定分支名，或 release/* 这样每次由用户选的）、branches.protected、commit（提交说明的格式，含 {title}）、deliver（push 或 merge）、checks、taskChecks" },
+        map: { type: "object", additionalProperties: true, description: "save 时写整份地图，格式和 scan 给出的一样。每个仓库还可以写 role（负责什么）、notes（约定）、branches.base（固定分支名，或 release/* 这样每次由用户选的）、branches.protected、commit（提交说明的格式，含 {title}）、deliver（push 或 merge）、checks、taskChecks、run（怎么在本机启动它的服务：service 注册的服务名、module Spring Boot 模块的目录、config 不提交的配置文件、env 需要的环境变量名、properties 附加的配置项、addresses 环境变量到仓库名的对应、ready 就绪检查的路径；不是 Spring Boot 的写 build 和 start，start 里用 {port} 表示端口）。只写名字和路径，不写密码" },
         ...(Object.keys(steward.projects).length ? { project: { type: "string", enum: Object.keys(steward.projects), description: "默认是对话所在的目录" } } : {}),
       },
     },

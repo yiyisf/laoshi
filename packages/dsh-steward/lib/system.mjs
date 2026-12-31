@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { samePath } from "./git.mjs";
 import { modulesIn } from "./packages.mjs";
+import { runOf } from "./services.mjs";
 
 export const FILE = path.join(".laoshi", "system.json");
 /** By convention the repository beside the others that holds a project's documents, rules and scripts. */
@@ -45,6 +46,7 @@ export function checkSystem(raw, dir) {
       consumes: (Array.isArray(r.consumes) ? r.consumes : []).map((c) => (typeof c === "string" ? { id: c.trim(), sure: true } : { id: text(c?.id, 200), sure: c?.sure !== false, why: text(c?.why, 300) })).filter((c) => c.id),
       checks: list(r.checks),
       taskChecks: list(r.taskChecks),
+      run: runOf(name, r.run, problems),
     };
     if (repos[name].commit && !repos[name].commit.includes("{title}")) problems.push(`仓库 ${name} 的 commit 要包含 {title}`);
   }
@@ -179,8 +181,17 @@ async function look(git, dir) {
     const id = /emplate\.\w+\(\s*"([\w.:-]+)"/.exec(line)?.[1];
     if (id) provides.push({ id: `topic:${id}`, kind: "message", file: f });
   }
+  // A service that can be started, and the settings beside it that git leaves out.
+  let run = null;
+  const apps = (await git.grep(dir, "@SpringBootApplication", ["*.java", "*.kt"])).map(([f]) => f).filter((f) => !f.includes("src/test/"));
+  if (apps.length) {
+    const poms = (await git.files(dir, ["pom.xml"])).map((f) => path.posix.dirname(f)).sort((a, b) => b.length - a.length);
+    const modules = [...new Set(apps.map((f) => poms.find((d) => d === "." || f.startsWith(`${d}/`))).filter(Boolean))];
+    const config = await git.ignoredFiles(dir, [/(^|\/)(application|bootstrap)[\w-]*\.(ya?ml|properties)$/, /(^|\/)\.env[\w.-]*$/]);
+    if (modules.length) run = { modules, run: { ...(modules[0] === "." ? {} : { module: modules[0] }), ...(config.length ? { config } : {}) } };
+  }
   const once = (l) => [...new Map(l.map((x) => [x.id, x])).values()];
-  return { provides: once(provides), refers: once(refers) };
+  return { provides: once(provides), refers: once(refers), run };
 }
 
 /** A draft of the map for the repositories in a directory, and what the person should look at in it. */
@@ -210,7 +221,9 @@ export async function draftSystem(git, directory, existing = null, home = direct
       ...mine,
       ...(provides.length ? { provides } : {}),
       ...(consumes.length ? { consumes } : {}),
+      ...(s.run && !mine.run ? { run: s.run.run } : {}),
     };
+    if (s.run?.modules.length > 1 && !mine.run) notes.push(`${name} 里有 ${s.run.modules.length} 个可以启动的服务（${s.run.modules.join("、")}），run 里先写了第一个，请和用户确认`);
   }
   for (const db of new Set(seen.flatMap((s) => s.refers.filter((r) => r.kind === "database").map((r) => r.id)))) {
     const users = seen.filter((s) => s.refers.some((r) => r.id === db)).map((s) => path.basename(s.dir));

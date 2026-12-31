@@ -35,7 +35,7 @@ export function missionView(m, { activity, approvals }) {
     };
   });
   return {
-    contracts: m.contracts ?? [], interfaces: m.interfaces ?? null, unaffected: m.unaffected ?? [],
+    contracts: m.contracts ?? [], interfaces: m.interfaces ?? null, joint: m.joint ?? null, unaffected: m.unaffected ?? [],
     repos: repos ?? null, workBranch: m.workBranch ?? null, jointChecks: m.repos ? m.checks.length : 0, lastChecked: m.lastChecked ?? null,
     id: m.id, title: m.title, goal: m.goal, sessionId: m.sessionId, callId: m.callId, status: m.status, kind: m.kind, problem: m.problem ?? null,
     directory: m.directory, project: m.project ?? path.basename(m.directory), priority: m.priority ?? "normal", after: m.after ?? null, archivedAt: m.archivedAt ?? null, overBudget: Boolean(m.overBudget), deliveredCommit: m.deliveredCommit ?? null,
@@ -76,6 +76,7 @@ export function missionText(view) {
     lines.push(`- 仓库 ${r.name}：${r.base} → ${view.workBranch}${r.stat ? `，${r.stat.files ? `${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}` : "没有改动"}` : ""}${r.delivery ? `，${DELIVERY[r.delivery.state]}${r.delivery.state === "pushed" && r.delivery.url ? `（${r.delivery.url}）` : ""}` : ""}`);
     for (const c of r.baseline) lines.push(`  \`${c.command}\` ${c.cannot ? "在这台机器上不能运行" : "在改动之前就没通过"}`);
   }
+  if (view.joint) lines.push(`联合检查时在本机启动了 ${view.joint.services.map((s) => `${s.repo}@${s.commit.slice(0, 8)}`).join("、")}，${view.joint.ok ? "检查通过" : "检查没有通过"}。`);
   if (view.lastChecked?.error) lines.push(`最近一次核对是否合并时出错：${view.lastChecked.error}`);
   if (view.status === "ready" && view.repos) lines.push("还没有交付。");
   else if (view.status === "ready") lines.push(`改动在分支 ${view.branch}，共 ${view.stat.files} 个文件，+${view.stat.add} -${view.stat.del}，还没有合并。`);
@@ -105,6 +106,7 @@ export function systemText(system, repos, bases) {
     lines.push(`  ${b.choice ? `从 ${b.choice} 开始${b.exists ? "" : "，但没有找到这条分支"}` : `基线要由用户选定${r.base ? `（规则 ${r.base}）` : ""}，可选：${b.options.join("、") || "没有找到"}`}；现在检出的是 ${b.current ?? "（不在分支上）"}${b.dirty ? `，有 ${b.dirty} 处没提交的改动` : ""}${b.live === false ? "；连不上远程，分支是上次取到的" : ""}`);
     if (r.provides.length) lines.push(`  提供：${r.provides.map((p) => p.id).join("、")}；使用它的仓库：${users(r).map((u) => (u.consumes.some((c) => c.sure && r.provides.some((p) => p.id === c.id)) ? u.name : `${u.name}（推断）`)).join("、") || "地图里没有"}`);
     if (r.consumes.length) lines.push(`  用到：${r.consumes.map((c) => `${c.id}${c.sure ? "" : "（推断）"}`).join("、")}`);
+    if (r.run) lines.push(`  可以启动：${r.run.start || `Spring Boot 模块 ${r.run.module}`}${r.run.config.length ? `，用到本机配置 ${r.run.config.join("、")}` : ""}${r.run.env.length ? `，环境变量 ${r.run.env.join("、")}` : ""}`);
     lines.push(`  检查：${[...r.taskChecks, ...r.checks].map((c) => `\`${c}\``).join("、") || "地图里没有写"}`);
   });
   return lines.join("\n");

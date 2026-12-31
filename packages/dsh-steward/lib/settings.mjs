@@ -15,6 +15,7 @@ export const FIELDS = {
   maxRounds: number("验收", "一个任务最多做几轮", "检查或评审不通过会退回重做，用完仍不通过就停下来问你", 1, 10),
   taskTimeoutMinutes: number("验收", "每一轮最长时间（分钟）", "", 1, 1440),
   checkTimeoutMinutes: number("验收", "每条检查命令最长时间（分钟）", "", 1, 240),
+  configDir: { group: "验收", label: "本机配置目录", hint: "几个仓库共用的、不提交的开发环境配置放在哪里（完整路径）。启动服务做联合检查时，先在仓库目录里找，再到这里找；没有就留空", type: "text" },
   baseline: { group: "验收", label: "开始前试跑检查", hint: "在没改过的代码上先跑一遍项目的检查，早点发现环境问题和原来就没通过的检查；检查很慢时可以关掉", type: "boolean" },
   tokenBudget: number("用量与归档", "每份任务单的 token 上限", "超过就暂停，问你要不要继续；0 为不限", 0, 1e10),
   autoArchiveDays: number("用量与归档", "结束多少天后自动归档", "0 为不自动归档", 0, 3650),
@@ -40,6 +41,9 @@ export function validate(input) {
     if (f?.type === "number") {
       if (typeof v !== "number" || !Number.isInteger(v) || v < f.min || v > f.max) throw new Error(`“${f.label}”要填 ${f.min} 到 ${f.max} 之间的整数`);
       out[key] = v;
+    } else if (f?.type === "text") {
+      out[key] = String(v ?? "").trim();
+      if (out[key] && !path.isAbsolute(out[key])) throw new Error(`“${f.label}”要写完整的目录路径`);
     } else if (f?.type === "boolean") out[key] = Boolean(v);
     else if (key === "roles") {
       out.roles = mapValues(v, (id, r) => {

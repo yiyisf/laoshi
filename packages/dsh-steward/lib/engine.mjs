@@ -21,6 +21,7 @@ import { contractText, normalizeContracts } from "./contracts.mjs";
 import { compare, INTERFACE_FILES, read, unanswered, withTypes } from "./interfaces.mjs";
 import { secretsAdded } from "./secrets.mjs";
 import { dropLinks, goWork, installCommand, LENT, lentDir, localRepository, markTouched, mavenOptions, modulesIn, neededBy } from "./packages.mjs";
+import { addressName, answers, bootJar, broke, findConfig, freePort, inspectCode, isolation, javaOptions, listening, mask, portIn, READ, secretValues, settingsIn } from "./services.mjs";
 import { checkFeedback, readVerdict, readWorkerReport, reviewerPrompt, reviewFeedback, workerPrompt } from "./prompts.mjs";
 
 export const DEFAULTS = {
@@ -33,6 +34,7 @@ export const DEFAULTS = {
   autoArchiveDays: 14, // 0 is never
   baseline: true, // run the checks a repository always has once on the untouched code
   links: ["node_modules"],
+  configDir: "", // where this person keeps settings that are not in git, for several repositories
   faultDelayMs: 5_000,
   capacityDelayMs: 15_000,
   noticeDelayMs: 1_200,
@@ -55,6 +57,9 @@ const holderOf = (m, t) => (m.repos ? m.repos.find((r) => r.name === t.repo) : m
 const said = (r, message) => (r.commit ? r.commit.replaceAll("{title}", message) : message);
 const OVER = ["finished", "delivered", "cancelled"];
 export const tokensOf = (m) => m.tasks.reduce((n, t) => n + t.attempts.reduce((k, a) => k + (a.tokens ?? 0), 0), 0);
+
+/** The project's own Maven when its checks use that one. */
+const mavenOf = (r) => (![...r.checks, ...(r.taskChecks ?? [])].some((c) => /\bmvnw\b/.test(c)) ? "mvn" : process.platform === "win32" ? "mvnw.cmd" : "sh ./mvnw");
 
 /** Raised inside a task's run to leave it: the mission was paused, or the task cancelled. */
 class Leave extends Error {}
@@ -124,7 +129,7 @@ export class Engine {
   // ---- what the steward asks for
 
   /** `after` names a mission that must be merged (or finished) first; until then this one is queued. */
-  async start({ sessionId, callId, title, goal, directory, tasks, checks, project, priority, after, repos, branch, contracts, specs, unaffected }) {
+  async start({ sessionId, callId, title, goal, directory, tasks, checks, project, priority, after, repos, branch, contracts, specs, unaffected, services, accepted }) {
     const planned = normalizeTasks(tasks, { roles: this.roles, repos: repos?.map((r) => r.name) });
     if (typeof goal !== "string" || goal.trim().length < 5) throw new PlanError(["goal 要写清这件事做成什么样"]);
     if (after) this.mission(after);
@@ -149,7 +154,7 @@ export class Engine {
       createdAt: now(),
     };
     if (repos) Object.assign(m, { workBranch: branch || `feature/${m.id}`, repos, checks: [...new Set((checks ?? []).map((c) => String(c).trim()).filter(Boolean))], taskChecks: [], standing: [] });
-    if (repos) Object.assign(m, { contracts: normalizeContracts(contracts, repos.map((r) => r.name)), unaffected: unaffected ?? [], ...(specs && !repos.some((r) => r.name === specs.name) ? { specs: { ...specs, role: "项目资料库，只读" } } : {}) });
+    if (repos) Object.assign(m, { contracts: normalizeContracts(contracts, repos.map((r) => r.name)), unaffected: unaffected ?? [], services: services ?? [], accepted: accepted ?? [], ...(specs && !repos.some((r) => r.name === specs.name) ? { specs: { ...specs, role: "项目资料库，只读" } } : {}) });
     m.tasks = planned.map((t) => this.newTask(t, m));
     if (after && !this.cleared(after)) {
       m.after = after;
@@ -708,7 +713,8 @@ export class Engine {
       await this.git.discard(r.tree, this.config.links);
       if (failed) return { ...failed, repo: r.name };
     }
-    const failed = await this.runChecks(m, m.checks, this.treeDir(m, "main"), signal, (x) => (m.lastChecks = x));
+    const run = (extra) => this.runChecks(m, m.checks, this.treeDir(m, "main"), signal, (x) => (m.lastChecks = x), null, extra);
+    const failed = m.services?.length && m.checks.length ? await this.together(m, signal, run) : await run();
     for (const r of m.repos) await this.git.discard(r.tree, this.config.links);
     return failed;
   }
@@ -1210,17 +1216,18 @@ export class Engine {
   }
 
   /** Runs commands in order; resolves to the first failure, or null. */
-  async runChecks(m, commands, cwd, signal, keep, h = null) {
+  async runChecks(m, commands, cwd, signal, keep, h = null, { env: given, secrets = [] } = {}) {
     const results = [];
     const trial = commands.length && this.trials.get(m.id)?.done;
     if (trial) await Promise.race([trial, new Promise((r) => signal.addEventListener("abort", r, { once: true }))]);
-    const env = commands.length ? await this.lend(m, h?.name, cwd, signal) : null;
+    const lent = commands.length ? await this.lend(m, h?.name, cwd, signal) : null;
+    const env = lent || given ? { ...lent, ...given } : null;
     for (const command of commands) {
       if (signal.aborted) throw new Leave();
       const started = Date.now();
       const r = await this.ports.run({ mission: m, command, cwd, signal, timeoutMs: this.config.checkTimeoutMinutes * 60_000, ...(env ? { env } : {}) });
       if (signal.aborted) throw new Leave();
-      results.push({ command, ok: r.ok, code: r.code, timedOut: Boolean(r.timedOut), ms: Date.now() - started, tail: tail(r.output ?? "") });
+      results.push({ command, ok: r.ok, code: r.code, timedOut: Boolean(r.timedOut), ms: Date.now() - started, tail: tail(mask(r.output ?? "", secrets)) });
       keep(results);
       if (r.ok) continue;
       // Was it failing before anything was changed? Then no rework of this task will make it pass.
@@ -1290,9 +1297,7 @@ export class Engine {
       const store = path.join(r.tree.path, LENT, "m2");
       if (r.installed?.at === r.at && r.installed.ids.includes(x.id) && fs.existsSync(store)) return true;
       const run = (command, env) => this.ports.run({ mission: m, command, cwd: r.tree.path, signal, timeoutMs: this.config.checkTimeoutMinutes * 60_000, ...(env ? { env } : {}) });
-      // The project's own Maven when its checks use that one.
-      const wrapped = [...r.checks, ...(r.taskChecks ?? [])].some((c) => /\bmvnw\b/.test(c));
-      const mvn = !wrapped ? "mvn" : process.platform === "win32" ? "mvnw.cmd" : "sh ./mvnw";
+      const mvn = mavenOf(r);
       this.personal ??= new Map();
       if (!this.personal.has(mvn)) {
         const said_ = (await run(`${mvn} -X -B -N validate`)).output ?? "";
@@ -1344,6 +1349,170 @@ export class Engine {
     fs.rmSync(list, { force: true });
     fs.writeFileSync(list, JSON.stringify(had));
     return mavenOptions(own, (self ?? from.find((r) => r.mavenHome))?.mavenHome);
+  }
+
+  // ---- the changed services, running together
+
+  /** The commit work in a repository would start from now, as far as this machine knows. */
+  async startOf(r) {
+    const at = await this.git.inspect(r.path);
+    const remote = at && (await this.git.remoteOf(at.root));
+    return at && ((remote && (await this.git.resolve(at.root, `refs/remotes/${remote}/${r.baseBranch}`))) || (await this.git.resolve(at.root, `refs/heads/${r.baseBranch}`)));
+  }
+
+  /** What running a repository's service at `commit` takes and does: for the person to agree to, and again before each run. */
+  async survey(r, commit) {
+    const { run } = r;
+    const missing = [];
+    const config = run.config.map((file) => ({ file, from: findConfig(file, { checkout: r.repo ?? r.path, name: r.name, own: this.config.configDir }) }));
+    for (const c of config) if (!c.from) missing.push(`${r.name}：找不到配置文件 ${c.file}（在仓库目录${this.config.configDir ? `和 ${this.config.configDir}` : ""}里找过${this.config.configDir ? "" : "；放在别处时，请在设置里填“本机配置目录”"}）`);
+    for (const e of run.env) if (!process.env[e]) missing.push(`${r.name}：没有环境变量 ${e}，设好以后要重启 dsh`);
+    const settings = {};
+    for (const c of config) if (c.from) Object.assign(settings, settingsIn(c.file, fs.readFileSync(c.from, "utf8")));
+    for (const [k, v] of Object.entries(run.properties)) settings[k] = String(v);
+    const files = await this.git.readFiles(r.repo ?? r.path, commit, READ);
+    if (!files) missing.push(`${r.name}：代码文件太多，看不出启动后会不会影响开发环境`);
+    const code = inspectCode(files ?? [], settings);
+    for (const u of code.unknown) missing.push(`${r.name}：${u}，不能保证不和开发环境抢消息。请在地图的 run.properties 里写明用到的配置项在开发环境的值`);
+    const secrets = secretValues({ ...settings, ...Object.fromEntries(run.env.filter((e) => process.env[e]).map((e) => [e, process.env[e]])) }, run.env);
+    return { missing, config, secrets, service: run.service || code.service || r.name, listeners: code.listeners, dangers: code.dangers.map((d) => `${r.name}：${d}`) };
+  }
+
+  /** Starts the changed services one after the other, runs `checks` against them, and stops them whatever happens. */
+  async together(m, signal, checks) {
+    // One change at a time: several sets of services are more than a development machine carries.
+    return this.locked("services", async () => {
+      if (signal.aborted) throw new Leave();
+      const repos = (m.order ?? m.services).map((n) => m.repos.find((r) => r.name === n)).filter((r) => m.services.includes(r.name));
+      delete m.joint;
+      const plans = new Map();
+      for (const r of repos) plans.set(r, { ...(await this.survey(r, r.at)), port: await freePort() });
+      const missing = [...plans.values()].flatMap((p) => p.missing);
+      if (missing.length) throw new Error(`服务没有启动，这台机器上还缺：\n- ${missing.join("\n- ")}\n补好以后用 recheck 重新检查`);
+      const fresh = [...plans.values()].flatMap((p) => p.dangers).filter((d) => !m.accepted.includes(d));
+      if (fresh.length) throw new Error(`服务没有启动，改动后的代码里有用户还没有同意的情况：\n- ${fresh.join("\n- ")}\n请告诉用户；用 recheck 时会请用户确认`);
+      const secrets = [...new Set([...plans.values()].flatMap((p) => p.secrets))].sort((a, b) => b.length - a.length);
+      const up = [];
+      try {
+        for (const r of repos) {
+          this.event(m, `启动 ${r.name}，用于联合检查`);
+          this.save(m);
+          const failed = await this.launchService(m, r, plans, up, signal, secrets);
+          if (failed) return failed;
+        }
+        const env = Object.fromEntries(up.map((u) => [addressName(u.r.name), u.url]));
+        const failed = await checks({ env, secrets });
+        const at = up.map((u) => [u, broke(u.log())]).find(([, x]) => x);
+        if (at) throw new Error(`${at[0].r.name} ${at[1]}，已经停掉。远程配置里可能写了相反的设置，请告诉用户核对`);
+        m.joint = { at: now(), ok: !failed, services: up.map((u) => ({ repo: u.r.name, service: plans.get(u.r).service, commit: u.r.at, config: u.r.run.config })), muted: up.flatMap((u) => plans.get(u.r).listeners.map((l) => `${l.topic}（${l.group}）`)) };
+        if (failed) for (const u of up) failed.tail = tail(`${failed.tail}\n\n--- ${u.r.name} 的日志末尾 ---\n${tail(mask(u.log(), secrets), 1200)}`, 6000);
+        return failed;
+      } finally {
+        for (const u of up) u.stop.abort();
+        await Promise.all(up.map((u) => u.done));
+        for (const u of up) u.clean();
+      }
+    });
+  }
+
+  /** One service; it is added to `up` once there is something to stop. Resolves to a failed check, or null when it answers. */
+  async launchService(m, r, plans, up, signal, secrets) {
+    const plan = plans.get(r);
+    const { run } = r;
+    const dir = lentDir(r.tree.path);
+    const temp = path.join(dir, "tmp");
+    const file = path.join(dir, "service.log");
+    const copied = [];
+    const stop = new AbortController();
+    const quit = () => stop.abort();
+    signal.addEventListener("abort", quit, { once: true });
+    const log = () => { try { return fs.readFileSync(file, "utf8").slice(-400_000); } catch { return ""; } };
+    const me = { r, stop, url: "", done: null, log, clean: () => {
+      signal.removeEventListener("abort", quit);
+      // Settings and log may hold passwords.
+      for (const f of [...copied, file, temp]) {
+        try {
+          fs.rmSync(f, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }); // Windows holds on to files for a moment
+        } catch (e) {
+          this.event(m, `${r.name}：没能删除 ${f}（${e.code}）。里面可能有本机配置，请手动删除`, { level: "warn" });
+        }
+      }
+    } };
+    up.push(me);
+    const failed = (command, output, timedOut = false) => ({ command, ok: false, code: 1, timedOut, repo: r.name, tail: tail(mask(output, secrets)) });
+    fs.rmSync(temp, { recursive: true, force: true });
+    fs.mkdirSync(temp);
+    fs.rmSync(file, { force: true });
+    const root = fs.realpathSync(r.tree.path);
+    for (const c of plan.config) {
+      const to = path.join(r.tree.path, c.file);
+      if (!(await this.git.ignored(r.tree, c.file))) throw new Error(`${r.name}：${c.file} 没有被 git 忽略，不能把本机配置放进去。请先把它写进 .gitignore`);
+      // What a worker committed may be a link that leads out of the worktree.
+      let above = path.dirname(to);
+      while (!fs.existsSync(above)) above = path.dirname(above);
+      const real = fs.realpathSync(above);
+      if (real !== root && !real.startsWith(root + path.sep)) throw new Error(`${r.name}：${c.file} 所在的目录指向仓库外面`);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.rmSync(to, { force: true });
+      copied.push(to);
+      fs.copyFileSync(c.from, to);
+    }
+
+    const lent = await this.lend(m, r.name, r.tree.path, signal);
+    const limit = this.config.checkTimeoutMinutes * 60_000;
+    const build = run.build || (run.start ? "" : `${mavenOf(r)} -q -B -DskipTests${run.module === "." ? "" : ` -pl "${run.module}" -am`} package`);
+    if (build) {
+      const b = await this.ports.run({ mission: m, command: build, cwd: r.tree.path, signal: stop.signal, timeoutMs: limit, ...(lent ? { env: lent } : {}) });
+      if (signal.aborted) throw new Leave();
+      if (!b.ok) return failed(build, b.output ?? "", b.timedOut);
+    }
+    const jar = run.start ? null : bootJar(path.join(r.tree.path, run.module));
+    if (!run.start && !jar) return failed(build, `构建后在 ${run.module}/target 里没有找到可以运行的 jar`);
+    const java = process.env.JAVA_HOME ? `"${path.join(process.env.JAVA_HOME, "bin", "java")}"` : "java";
+    const command = run.start ? run.start.replaceAll("{port}", String(plan.port)) : `${java} -jar "${path.relative(r.tree.path, jar)}"`;
+    const peers = Object.fromEntries([...plans].filter(([x]) => x !== r).map(([x, p]) => [p.service, `http://127.0.0.1:${p.port}`]));
+    const urlOf = (name) => [...plans].find(([x, p]) => x.name === name || p.service === name)?.[1].port;
+    const env = {
+      ...lent,
+      ...Object.fromEntries(run.env.map((e) => [e, process.env[e]])),
+      ...Object.fromEntries(Object.entries(run.addresses).filter(([, n]) => urlOf(n)).map(([e, n]) => [e, `http://127.0.0.1:${urlOf(n)}`])),
+      PORT: String(plan.port),
+      SPRING_APPLICATION_JSON: JSON.stringify(isolation({ port: plan.port, listeners: plan.listeners, peers, properties: run.properties })),
+      JAVA_TOOL_OPTIONS: [process.env.JAVA_TOOL_OPTIONS, javaOptions(temp)].filter(Boolean).join(" "),
+    };
+    let ended = null;
+    // Its output goes to a file: this is how the program can read it while the service runs.
+    me.done = this.ports.run({ mission: m, command: `${command} > "${path.join(LENT, "service.log")}" 2>&1`, cwd: r.tree.path, signal: stop.signal, timeoutMs: 24 * 3600_000, env }).then((x) => (ended = x), (e) => (ended = { output: String(e?.message ?? e) }));
+    const until = Date.now() + Math.min(limit, 5 * 60_000);
+    for (;;) {
+      if (signal.aborted) throw new Leave();
+      const seen = log();
+      const wrong = broke(seen);
+      if (wrong) throw new Error(`${r.name} ${wrong}，已经停掉。远程配置里可能写了相反的设置，请告诉用户核对`);
+      if (ended) return failed(`启动 ${r.name}`, `${seen}\n${ended.output ?? ""}`);
+      const port = portIn(seen) ?? plan.port;
+      if ((await listening(port)) && (!run.ready || (await answers(port, run.ready)))) {
+        if (port !== plan.port && up.some((u) => u !== me)) this.event(m, `${r.name} 的远程配置把端口固定为 ${port}，先启动的服务找不到它`, { level: "warn" });
+        plan.port = port;
+        me.url = `http://127.0.0.1:${port}`;
+        return null;
+      }
+      if (Date.now() > until) return failed(`启动 ${r.name}`, `${seen}\n等了 ${Math.round((Math.min(limit, 5 * 60_000)) / 60_000)} 分钟，服务还没有准备好`, true);
+      await this.sleep(300, signal);
+    }
+  }
+
+  /** The closing checks again, after something around the work was put right. */
+  recheck(id, accepted = []) {
+    const m = this.mission(id);
+    if (m.status !== "attention" || m.tasks.some((t) => !["done", "cancelled"].includes(t.status))) throw new Error("只有任务都做完、停在最后检查的任务单可以重新检查");
+    if (m.repos) m.accepted = [...new Set([...(m.accepted ?? []), ...accepted])];
+    delete m.problem;
+    m.status = "running";
+    this.event(m, "重新运行最后的检查");
+    this.save(m);
+    this.settle(m);
+    return m;
   }
 
   // ---- the mission as a whole
@@ -1434,6 +1603,11 @@ export class Engine {
   unproven(m) {
     const out = holders(m).flatMap((r) => [...(r.lastChecks ?? []).filter((c) => c.before).map((c) => `${m.repos ? `${r.name}：` : ""}\`${c.command}\` 改动之前就没通过，证明不了没有影响`), ...(m.repos && !r.checks.length ? [`${r.name}：没有配置检查命令`] : [])]);
     if (m.repos && !m.checks.length) out.push("没有把几个仓库连起来验证过");
+    else if (m.repos && !m.services?.length) out.push("联合检查时没有启动服务");
+    if (m.joint?.ok) {
+      out.push(`联合检查只覆盖从本机服务发起的调用；开发环境里的服务用的仍是原来的版本`);
+      if (m.joint.muted.length) out.push(`联合检查时本机没有消费消息：${m.joint.muted.join("、")}`);
+    }
     for (const x of m.shared ?? []) out.push(`${x.repo} 的公共包 ${x.id}${x.version && !x.version.includes("$") ? ` ${x.version}` : ""} 还没有正式发布。${x.kind === "npm" || (x.kind === "maven" && m.noMaven) ? `${x.users.join("、")} 检查时用的是已发布的旧版本` : "检查时用的是这次变更里的版本"}。先按你们的流程发布它，${x.users.join("、")} 改用发布后的版本号，再合并`);
     for (const r of m.interfaces?.repos ?? []) out.push(...r.breaks.map((b) => `${r.name} 的接口不兼容：${b}`), ...r.unknown.slice(0, 8).map((u) => `${r.name} 的接口不能确定：${u}`));
     out.push(...(m.interfaces?.calls ?? []).map((c) => `调用对不上：${c}`));

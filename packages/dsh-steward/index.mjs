@@ -30,7 +30,7 @@ const WORKER_DENY = [
   ...["mission_start", "mission_status", "mission_update", "mission_deliver", "mission_search", "system_map", "laoshi"],
 ];
 const WRITE_TOOLS = ["write", "edit", "apply_patch"];
-const LIVE = ["concurrency", "maxAgents", "maxRounds", "taskTimeoutMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "baseline", "links"];
+const LIVE = ["concurrency", "maxAgents", "maxRounds", "taskTimeoutMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "baseline", "links", "configDir"];
 
 /**
  * @param {any} ctx
@@ -293,7 +293,7 @@ export function apply(ctx, config = {}) {
   };
 
   /** The repositories of one change, each with the branch it starts from and its own rules. */
-  async function joint(directory, { repos: wanted, tasks, unaffected }) {
+  async function joint(directory, { repos: wanted, tasks, unaffected, services: starting, checks }) {
     const { system, repos } = reposOf(directory);
     const problems = [];
     const out = await Promise.all(wanted.map(async (w) => {
@@ -309,15 +309,35 @@ export function apply(ctx, config = {}) {
       const checks = [...new Set([...r.checks, ...own.checks])];
       const taskChecks = [...new Set([...r.taskChecks, ...own.taskChecks])];
       const extra = (Array.isArray(w.checks) ? w.checks : []).map((c) => String(c).trim()).filter(Boolean);
-      return { name: r.name, path: r.path, role: r.role, baseBranch: base, protected: r.protected, commit: r.commit, deliver: r.deliver, provides: r.provides, consumes: r.consumes, conventions: [r.notes, own.notes].filter(Boolean).join("\n\n"), checks: [...new Set([...checks, ...extra])], taskChecks, standing: [...checks, ...taskChecks] };
+      return { name: r.name, path: r.path, role: r.role, baseBranch: base, protected: r.protected, commit: r.commit, deliver: r.deliver, provides: r.provides, consumes: r.consumes, conventions: [r.notes, own.notes].filter(Boolean).join("\n\n"), checks: [...new Set([...checks, ...extra])], taskChecks, standing: [...checks, ...taskChecks], ...(r.run ? { run: r.run } : {}) };
     }));
     const names = wanted.map((w) => w?.name);
     if (new Set(names).size !== names.length) problems.push("repos 里有重复的仓库");
     const missed = overlooked({ system: repos, repos: names, tasks: Array.isArray(tasks) ? tasks : [], unaffected });
     for (const x of missed.filter((x) => x.sure)) problems.push(`${x.name} 用到 ${x.of} 的 ${x.uses}，但没有交代它：要改或要验证就写进 repos，不受影响就写进 unaffected 并说明依据`);
     if (problems.length) throw new Error(`还不能开始：\n- ${problems.join("\n- ")}`);
+    const services = [...new Set((Array.isArray(starting) ? starting : []).map(String))];
+    const plan = [];
+    const accepted = [];
+    if (services.length) {
+      if (!Array.isArray(checks) || !checks.length) throw new Error("写了 services 就要写 checks：启动以后用什么命令验证");
+      for (const n of services) {
+        const r = out.find((x) => x.name === n);
+        if (!r) problems.push(`services 里的 ${n} 不在 repos 里`);
+        else if (!r.run) problems.push(`${n}：地图里没有写怎么启动（run）`);
+        else {
+          const from = await engine.startOf(r);
+          if (!from) continue; // the branch is missing: said when the mission starts
+          const s = await engine.survey(r, from);
+          problems.push(...s.missing);
+          accepted.push(...s.dangers);
+          plan.push(`${n}（服务名 ${s.service}）${s.config.length ? `：用到 ${s.config.map((c) => c.from).join("、")}` : ""}${r.run.env.length ? `；环境变量 ${r.run.env.join("、")}` : ""}${s.listeners.length ? `；不消费 ${s.listeners.map((l) => l.topic).join("、")} 的消息` : ""}`);
+        }
+      }
+      if (problems.length) throw new Error(`还不能开始：\n- ${problems.join("\n- ")}`);
+    }
     const specs = repos[SPECS] ?? (childRepos(path.dirname(out[0].path)).map((p) => ({ name: SPECS, path: p })).find((r) => path.basename(r.path) === SPECS));
-    return { project: { name: system?.name ?? path.basename(directory) }, repos: out, specs: specs && { name: SPECS, path: specs.path }, guessed: missed.filter((x) => !x.sure) };
+    return { services, plan, accepted, project: { name: system?.name ?? path.basename(directory) }, repos: out, specs: specs && { name: SPECS, path: specs.path }, guessed: missed.filter((x) => !x.sure) };
   }
 
   const service = {
@@ -333,11 +353,13 @@ export function apply(ctx, config = {}) {
       const several = Array.isArray(args.repos) && args.repos.length ? await joint(directory, args) : null;
       if (!several && childRepos(directory).length && !(await engine.git.inspect(directory))) throw new Error(`${directory} 下面有几个仓库（${childRepos(directory).map((d) => path.basename(d)).join("、")}）。请在 repos 里写明这次要改哪些，并给每个任务写 repo`);
       const contracts = several ? normalizeContracts(args.contracts, several.repos.map((r) => r.name)) : [];
-      if (contracts.length) {
-        const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "mission_start", callId: exec.callId, reason: `按下面的约定开始“${args.title}”：\n\n${contracts.map((c, i) => `【${i + 1}】${contractText(c)}`).join("\n\n")}`, signal: exec.signal });
-        if (outcome !== "allowed-once") return { mission: "", text: "用户没有同意这些约定，没有开始，也没有建任何分支。请问用户要改什么。" };
+      // dsh's dialog runs lines together, so each item carries its own mark.
+      const running = several?.plan.length ? `【联合检查】最后会在这台机器上启动这些服务，它们会连接你配置的开发环境，不注册到注册中心，不执行数据库脚本。\n\n${several.plan.map((x, i) => `【服务 ${i + 1}】${x}。`).join("\n")}${several.accepted.length ? `\n\n下面这些程序拦不住，请确认可以接受。\n\n${several.accepted.map((x, i) => `【留意 ${i + 1}】${x}。`).join("\n")}` : ""}` : "";
+      if (contracts.length || running) {
+        const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "mission_start", callId: exec.callId, reason: [contracts.length ? `按下面的约定开始“${args.title}”：\n\n${contracts.map((c, i) => `【${i + 1}】${contractText(c)}`).join("\n\n")}` : `开始“${args.title}”`, running].filter(Boolean).join("\n\n"), signal: exec.signal });
+        if (outcome !== "allowed-once") return { mission: "", text: "用户没有同意，没有开始，也没有建任何分支。请问用户要改什么。" };
       }
-      const m = await engine.start({ contracts, specs: several?.specs, unaffected: several ? args.unaffected : undefined, repos: several?.repos, branch: args.branch, sessionId: exec.agent.id, callId: exec.callId, directory, title: args.title, goal: args.goal, tasks: args.tasks, checks: args.checks, priority: args.priority, after: args.after, project: several?.project ?? projectOf(directory, settings.value.projects) });
+      const m = await engine.start({ contracts, services: several?.services, accepted: several?.accepted, specs: several?.specs, unaffected: several ? args.unaffected : undefined, repos: several?.repos, branch: args.branch, sessionId: exec.agent.id, callId: exec.callId, directory, title: args.title, goal: args.goal, tasks: args.tasks, checks: args.checks, priority: args.priority, after: args.after, project: several?.project ?? projectOf(directory, settings.value.projects) });
       const notes = [missionText(view(m)), m.status === "queued" ? "已经排队，前一份合并后会自动开始。" : "已经在后台开始。需要决定、卡住或全部完成时会通知你，不用反复查询。"];
       if (m.dirtyAtStart) notes.push(`注意：仓库里有 ${m.dirtyAtStart} 处没提交的改动，执行者看不到它们；要合并时也需要先处理。请告诉用户。`);
       if (several?.guessed.length) notes.push(`地图里推断这些仓库也用到了，还没有交代，请核对：${several.guessed.map((x) => `${x.name}（${x.of} 的 ${x.uses}）`).join("、")}`);
@@ -378,7 +400,15 @@ export function apply(ctx, config = {}) {
       else if (args.action === "cancel_task") extra = `已取消：${(await engine.cancelTask(m.id, need("task"))).cancelled.join("、")}`;
       else if (args.action === "pause") engine.pause(m.id);
       else if (args.action === "resume") engine.resume(m.id);
-      else if (args.action === "cancel_mission") await engine.cancel(m.id);
+      else if (args.action === "recheck") {
+        const asks = [];
+        for (const r of (m.repos ?? []).filter((x) => m.services?.includes(x.name))) asks.push(...(await engine.survey(r, r.at)).dangers.filter((d) => !m.accepted.includes(d)));
+        if (asks.length) {
+          const outcome = await ctx.approval.request({ agent: exec.agent, toolName: "mission_update", callId: exec.callId, reason: `重新检查“${m.title}”会在这台机器上启动服务。改动后的代码里多了这些程序拦不住的情况。\n\n${asks.map((x, i) => `【留意 ${i + 1}】${x}。`).join("\n")}`, signal: exec.signal });
+          if (outcome !== "allowed-once") return { mission: m.id, text: "用户没有同意，没有启动服务，也没有重新检查。" };
+        }
+        engine.recheck(m.id, asks);
+      } else if (args.action === "cancel_mission") await engine.cancel(m.id);
       else if (args.action === "set_priority") engine.setPriority(m.id, need("priority"));
       else if (args.action === "archive") engine.archive(m.id);
       else if (args.action === "change_contract") {

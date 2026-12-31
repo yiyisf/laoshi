@@ -25,6 +25,7 @@ export function createApi({ engine, store, settings, laoshi, ports, approvals, t
   }
 
   const act = {
+    recheck: (m) => engine.recheck(m.id) && engine.note(m, "用户重新运行了最后的检查"),
     pause: (m) => engine.pause(m.id) && engine.note(m, "用户暂停了任务单"),
     resume: (m) => (engine.resume(m.id), engine.note(m, "用户让任务单继续")),
     cancel: async (m) => (await engine.cancel(m.id), engine.note(m, "用户停掉了任务单")),

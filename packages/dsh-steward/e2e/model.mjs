@@ -35,7 +35,8 @@ export const MULTI = {
   branch: "feature/M-7",
   repos: [{ name: "order-service" }, { name: "stock-service", base: "release/3.10" }, { name: "mall-common", base: "main" }],
   contracts: [{ id: "stock-query", title: "库存查询增加仓库编号", provider: "stock-service", consumers: ["order-service"], detail: "GET /stock 增加可选参数 warehouse，如 /stock?id=1&warehouse=WH-01；不传时和以前一样返回合计。", compat: "compatible" }],
-  checks: ["grep -q warehouse stock-service/api.json && grep -q warehouse order-service/order.js"],
+  services: ["stock-service", "order-service"],
+  checks: ["grep -q warehouse stock-service/api.json && grep -q warehouse order-service/order.js", `node --input-type=module -e "const t = await (await fetch(process.env.ORDER_SERVICE_URL)).text(); console.log(t); process.exit(t.includes('warehouse=WH-01') ? 0 : 1)"`],
   tasks: [
     { id: "api", repo: "stock-service", title: "接口增加仓库编号", brief: "在 api.json 里增加可选参数 warehouse，不传时返回全部仓库的合计。", acceptance: ["api.json 有 warehouse"], checks: ["grep -q warehouse api.json"] },
     { id: "use", repo: "order-service", title: "下单时带上仓库编号", brief: "order.js 调用库存接口时传 warehouse，约定见 ../stock-service/api.json。", acceptance: ["调用时传 warehouse"], depends_on: ["api"], review: false, checks: [`grep -q warehouse "$(echo "$MAVEN_OPTS" | tr " " "\\n" | sed -n "s/^-Dmaven.repo.local=//p")/api.json"`] },
@@ -64,6 +65,8 @@ function steward(msgs, tools) {
       map.branches = { protected: ["main", "release/*"] };
       map.repos["order-service"].branches = { base: "main" };
       map.repos["order-service"].checks = ["test -f order.js", "test -f never-there"];
+      map.repos["stock-service"].run = { start: "node server.mjs {port}", config: ["dev.env"] };
+      map.repos["order-service"].run = { start: "node server.mjs {port}", addresses: { STOCK_URL: "stock-service" } };
       map.repos["stock-service"].branches = { base: "release/*" };
       map.repos["stock-service"].checks = ["test -f api.json"];
       return call("system_map", { action: "save", map });
