@@ -43,6 +43,12 @@ export const MULTI = {
     { id: "use", repo: "order-service", title: "下单时带上仓库编号", brief: "order.js 调用库存接口时传 warehouse，约定见 ../stock-service/api.json。", acceptance: ["调用时传 warehouse"], depends_on: ["api"], review: false, checks: [`grep -q warehouse "$(echo "$MAVEN_OPTS" | tr " " "\\n" | sed -n "s/^-Dmaven.repo.local=//p")/api.json"`] },
   ],
 };
+// Only looking, in two repositories: no base is named, though one has none that is fixed.
+export const LOOK = {
+  title: "谁在用库存接口", goal: "弄清楚哪些地方调用库存接口",
+  repos: [{ name: "order-service" }, { name: "stock-service" }],
+  tasks: [{ id: "who", repo: "order-service", title: "查调用方", role: "researcher", brief: "查清 order-service 里哪些地方调用库存接口，写出文件和行号。" }],
+};
 const test = (file, body) => `printf '%s\\n' "import test from 'node:test'; import assert from 'node:assert/strict';" "${body}" > ${file}.test.js`;
 // Each entry: one turn of that task's worker, as the commands it runs.
 const WORK = {
@@ -82,6 +88,7 @@ function steward(msgs, tools) {
   if (said.includes("由程序发出")) return said.includes("全部完成并通过验收") ? "截止日期功能做好了：可以设置日期、过期会标出、列表按日期排序，测试全部通过。\n\n其中保存日期那块，评审发现漏了非法日期的检查，已经补上。\n\n要合并到 main 吗？" : "收到。";
   if (said.includes("交给 laoshi")) return call("laoshi", { action: "start", title: "订单可以改地址", text: "用户下单后、发货前可以自己修改收货地址" });
   if (said.includes("扫描仓库")) return call("system_map", { action: "scan" });
+  if (said.includes("谁在调用")) return call("mission_start", LOOK);
   if (said.includes("库存接口")) return call("system_map", { action: "show" });
   if (said.includes("release/3.10 开始")) return call("mission_start", MULTI);
   if (said.includes("请分析")) return call("mission_status", { mission: /任务单 (m\S+?)，/.exec(said)[1], task: /任务 ([a-z-]+)）/.exec(said)[1], step: Number(/第 (\d+) 步/.exec(said)[1]) });
@@ -91,19 +98,28 @@ function steward(msgs, tools) {
   return `可用工具：${tools.join(",")}`;
 }
 
-function worker(msgs, prompt) {
-  const title = /你的任务：(.*)/.exec(prompt)[1];
-  const task = [...PLAN.tasks, ...NEXT.tasks, ...MULTI.tasks].find((t) => t.title === title);
+/** A later round in the same session: what was said last, and only what was done since. */
+function round(msgs, first) {
+  const at = msgs.findLastIndex((m) => m.role === "user" && /继续你刚才的任务|已经返工，请再评审/.test(textOf(m.content)));
+  return at < 0 ? { msgs, prompt: first } : { msgs: msgs.slice(at), prompt: textOf(msgs[at].content) };
+}
+
+function worker(all, first) {
+  const { msgs, prompt } = round(all, first);
+  const title = /你的任务：(.*)/.exec(first)[1];
+  const task = [...PLAN.tasks, ...NEXT.tasks, ...MULTI.tasks, ...LOOK.tasks].find((t) => t.title === title);
   const done = msgs.filter((m) => m.role === "tool").length;
-  if (task.id === "export" && !prompt.includes("补充说明")) return json({ status: "blocked", question: "已经过期的待办要不要一起导出？建议一起导出。" });
-  if (task.role === "researcher") return done === 0 ? call("bash", { command: "cat store.js", description: "查看保存待办的代码" }) : `store.js 第 1 行的 add 只保存 title，没有校验。新增 due 只影响 add 和显示。\n\n${json({ status: "done", summary: "待办只有 title 一个字段，新增 due 不影响已有数据" })}`;
+  if (task.id === "export" && !/补充说明|你的问题有答复了/.test(prompt)) return json({ status: "blocked", question: "已经过期的待办要不要一起导出？建议一起导出。" });
+  if (task.id === "who") return done === 0 ? call("bash", { command: "cat order.js ../stock-service/api.json", description: "查调用" }) : `order.js 第 1 行调用。\n\n${json({ status: "done", summary: "只有 order.js 调用" })}`;
+  if (task.role === "researcher") return done === 0 ? call("bash", { command: "cat store.js", description: "查看保存待办的代码" }) : `store.js 第 1 行的 add 只保存 title，没有校验。新增 due 只影响 add 和显示。\n\n${json({ status: "done", summary: "待办只有 title 一个字段，新增 due 不影响已有数据", notes: [{ where: "store.js", what: "待办由 add 保存，只有 title 一个字段" }] })}`;
   const commands = WORK[task.id][prompt.includes("注意：返工") ? 1 : 0] ?? [];
   return done < commands.length ? call("bash", { command: commands[done], description: ["修改代码", "补充测试"][done] ?? "继续" }) : `改好了。\n\n${json({ status: "done", summary: `${title}已完成` })}`;
 }
 
-function reviewer(msgs, prompt) {
-  if (!msgs.some((m) => m.role === "tool")) return call("bash", { command: `${/git diff [0-9a-f]+ HEAD/.exec(prompt)[0]}; cat store.js`, description: "查看改动" });
-  const missing = prompt.includes("任务：保存截止日期") && !textOf(msgs.at(-1).content).includes("bad date");
+function reviewer(all, first) {
+  const { msgs, prompt } = round(all, first);
+  if (!msgs.some((m) => m.role === "tool")) return call("bash", { command: `${prompt.match(/git diff [0-9a-f]+ HEAD/g).at(-1)}; cat store.js`, description: "查看改动" });
+  const missing = first.includes("任务：保存截止日期") && !textOf(msgs.at(-1).content).includes("bad date");
   return json(missing ? { verdict: "fail", summary: "非法日期没有报错", findings: [{ severity: "blocker", where: "store.js:1", what: "add 直接保存 due，传入 abc 也会成功" }] } : { verdict: "pass", summary: "验收标准逐条核对通过", findings: [] });
 }
 
@@ -121,14 +137,14 @@ http
     const work = users.find((u) => u.includes("你负责一项大任务中的一部分"));
     const who = review ? "reviewer" : work ? "worker" : names.includes("mission_start") ? "steward" : "other";
     // dsh appends context snapshots as user messages; the steward answers the last real one.
-    const spoken = msgs.filter((m) => m.role !== "user" || /由程序发出|截止日期|合并吧|导出|请分析|交给 laoshi|有哪些工具|扫描仓库|库存接口|3\.10 开始/.test(textOf(m.content)));
+    const spoken = msgs.filter((m) => m.role !== "user" || /由程序发出|截止日期|合并吧|导出|请分析|交给 laoshi|有哪些工具|扫描仓库|库存接口|谁在调用|3\.10 开始/.test(textOf(m.content)));
     let reply;
     try {
       reply = who === "reviewer" ? reviewer(msgs, review) : who === "worker" ? worker(msgs, work) : who === "steward" && spoken.length ? steward(spoken, names) : "好的";
     } catch (e) {
       reply = `script error: ${e.stack}`;
     }
-    log({ who, prompt: work?.slice(0, 6000), tools: names, reply, last: textOf(msgs.at(-1)?.content).slice(0, 400), system: who === "steward" ? textOf(messages[0].content).slice(0, 6000) : undefined });
+    log({ who, prompt: work?.slice(0, 6000), again: users.some((u) => /继续你刚才的任务|已经返工，请再评审/.test(u)), settled: users.some((u) => u.includes("closing message")), tools: names, reply, last: textOf(msgs.at(-1)?.content).slice(0, 400), system: who === "steward" ? textOf(messages[0].content).slice(0, 6000) : undefined });
     await sleep(Number(pace) * (who === "steward" ? 1 : 2));
     const id = `c${++seq}`;
     const delta = typeof reply === "string" ? { role: "assistant", content: reply } : { role: "assistant", content: null, tool_calls: [{ index: 0, id: `call_${id}`, type: "function", function: { name: reply.call.name, arguments: JSON.stringify(reply.call.args) } }] };

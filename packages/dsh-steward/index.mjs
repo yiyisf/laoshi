@@ -30,7 +30,7 @@ const WORKER_DENY = [
   ...["mission_start", "mission_status", "mission_update", "mission_deliver", "mission_search", "system_map", "laoshi"],
 ];
 const WRITE_TOOLS = ["write", "edit", "apply_patch"];
-const LIVE = ["concurrency", "maxAgents", "maxRounds", "taskTimeoutMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "baseline", "links", "configDir"];
+const LIVE = ["concurrency", "maxAgents", "reuseSessions", "notes", "maxRounds", "taskTimeoutMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "baseline", "links", "configDir"];
 
 /**
  * @param {any} ctx
@@ -60,6 +60,8 @@ export function apply(ctx, config = {}) {
 
   /** Workers about to be created, by the id reserved for them: their tools are cut before their first step. */
   const reserved = new Map();
+  /** Workers going on with an earlier session, by id: what to call with the result of this round. */
+  const continued = new Map();
   /** Worker session → approval requests waiting for a person. */
   const approvals = new Map();
 
@@ -75,12 +77,30 @@ export function apply(ctx, config = {}) {
     }
   });
 
+  // dsh announces the end of a continued agent to the chat it belongs to, and so wakes the steward with
+  // the worker's whole last message. The engine already reads that; the steward hears what matters from it.
+  // A message withdrawn as it arrives costs no model call; that the agent is briefly occupied at that
+  // moment also keeps it from opening an empty turn, which would show as a blank row in the chat.
+  ctx.on("agent/inbox/inserted", ({ agent, message }) => {
+    if (message.source?.kind !== "subagent-settled" || !continued.has(message.source.senderSessionId)) return;
+    agent.inbox.remove(message.id);
+    try {
+      if (agent.status === "idle") agent.runMaintenance(async () => {}).catch(() => {});
+    } catch {} // occupied already: nothing opens a turn then either
+  });
+  ctx.on("subagent/end", (info) => {
+    continued.get(info.id)?.({ stopReason: info.stopReason, text: textOf(info.lastAssistantMessage) });
+    continued.delete(info.id);
+  });
+  const textOf = (blocks) => (blocks ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  const denied = (role) => (role.writes ? WORKER_DENY : [...WORKER_DENY, ...WRITE_TOOLS]);
+
   const ports = {
     async spawn({ mission, role, label, prompt, cwd }) {
       const parent = await agentOf(mission.sessionId);
       const childId = crypto.randomUUID();
       const abort = new AbortController();
-      reserved.set(childId, role.writes ? WORKER_DENY : [...WORKER_DENY, ...WRITE_TOOLS]);
+      reserved.set(childId, denied(role));
       try {
         const a = await ctx.subagents.startActivation({
           provider: "spawn",
@@ -94,7 +114,6 @@ export function apply(ctx, config = {}) {
           signal: abort.signal,
           delivery: "caller", // the engine reads the result; the steward hears only what matters
         });
-        const textOf = (blocks) => (blocks ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
         return {
           childId: a.childId,
           result: a.result.then((r) => ({ stopReason: r.stopReason, text: textOf(r.output), diagnostic: r.diagnostic })),
@@ -103,6 +122,32 @@ export function apply(ctx, config = {}) {
       } finally {
         reserved.delete(childId);
       }
+    },
+
+    /** Another round for an agent that has finished one: it keeps its session, directory, model and limits. */
+    async resume({ mission, role, childId, prompt }) {
+      const parent = await agentOf(mission.sessionId);
+      if (ctx.agents.get(childId)) throw new Error("这个会话还开着"); // the person may be talking to it
+      let end;
+      const result = new Promise((resolve) => (end = resolve));
+      continued.set(childId, end);
+      reserved.set(childId, denied(role));
+      try {
+        await ctx.subagents.sendMessage(parent, childId, [{ type: "text", text: prompt }], { signal: timeout() });
+      } catch (e) {
+        continued.delete(childId);
+        throw e;
+      } finally {
+        reserved.delete(childId);
+      }
+      return {
+        childId,
+        result,
+        async dispose() {
+          ctx.agents.get(childId)?.cancel({ kind: "parent" });
+          if (continued.has(childId)) await Promise.race([result, new Promise((r) => setTimeout(r, 10_000))]);
+        },
+      };
     },
 
     /** A check runs in dsh's sandbox (lib/checks.mjs): commands come from a model, and run a worker's code. */
@@ -139,16 +184,17 @@ export function apply(ctx, config = {}) {
       await ctx.sessionController.prompt({ requestId: `steward-${crypto.randomUUID()}`, sessionId, mode: "queue", content: [{ type: "text", text }] }, timeout());
     },
 
-    async usage(childId) {
+    async usage(childId, above = 0) {
+      let found = null;
       // The session list is written shortly after a session ends.
       for (let i = 0; i < 4; i++) {
         const { items } = await ctx.sessionController.list({}, timeout());
         const u = items.find((x) => x.sessionId === childId)?.projections?.values?.tokenUsage;
-        const sum = Object.values(u ?? {}).reduce((n, v) => n + (typeof v === "number" ? v : 0), 0);
-        if (sum) return sum;
+        if (u) found = { fresh: (u.uncachedInputTokens ?? 0) + (u.outputTokens ?? 0) + (u.cacheWriteTokens ?? 0), cached: u.cacheReadTokens ?? 0 };
+        if (found?.fresh > above) return found;
         await new Promise((r) => setTimeout(r, 250 * (i + 1)));
       }
-      return null;
+      return found;
     },
   };
 
@@ -183,10 +229,13 @@ export function apply(ctx, config = {}) {
 
   // ---- looking into an agent's session, without waking it
 
-  async function traceOf(parentSessionId, childSessionId) {
+  /** One round of a session: `t` and `a` say which, since several may share one. */
+  async function traceOf(parentSessionId, t, a) {
+    const childSessionId = a.childId;
     const request = { address: { kind: "subagent", parentSessionId, childSessionId, mode: "continuable" }, maxMessages: 1000 };
     const page = await (ctx.sessionController.events ?? ctx.sessionController.page).call(ctx.sessionController, request, timeout());
-    return buildTrace(page.records.filter((r) => r.type === "event").map((r) => r.event));
+    const next = t.attempts.slice(t.attempts.indexOf(a) + 1).find((x) => x.childId === childSessionId);
+    return buildTrace(page.records.filter((r) => r.type === "event").map((r) => r.event), { from: t.attempts.find((x) => x.childId === childSessionId) === a ? undefined : Date.parse(a.startedAt), to: next && Date.parse(next.startedAt) });
   }
 
   async function models() {
@@ -294,6 +343,8 @@ export function apply(ctx, config = {}) {
 
   /** The repositories of one change, each with the branch it starts from and its own rules. */
   async function joint(directory, { repos: wanted, tasks, unaffected, services: starting, checks }) {
+    // Only looking: nothing is agreed on, branched or merged, so nothing of that has to be settled first.
+    const looking = (Array.isArray(tasks) ? tasks : []).every((t) => engine.roles[t?.role ?? "builder"]?.writes === false);
     const { system, repos } = reposOf(directory);
     const problems = [];
     const out = await Promise.all(wanted.map(async (w) => {
@@ -303,7 +354,7 @@ export function apply(ctx, config = {}) {
       if (!base) {
         const known = await baseOf(engine.git, r);
         base = known.choice;
-        if (!base) return void problems.push(`${r.name}：${r.base ? `基线规则是 ${r.base}，对得上的有` : "没有规定从哪条分支开始，可能是"} ${known.options.join("、") || "（没有找到）"}。请让用户选定，再写在 base 里`);
+        if (!base && !looking) return void problems.push(`${r.name}：${r.base ? `基线规则是 ${r.base}，对得上的有` : "没有规定从哪条分支开始，可能是"} ${known.options.join("、") || "（没有找到）"}。请让用户选定，再写在 base 里`);
       }
       const own = projectOf(r.path, settings.value.projects);
       const checks = [...new Set([...r.checks, ...own.checks])];
@@ -313,7 +364,7 @@ export function apply(ctx, config = {}) {
     }));
     const names = wanted.map((w) => w?.name);
     if (new Set(names).size !== names.length) problems.push("repos 里有重复的仓库");
-    const missed = overlooked({ system: repos, repos: names, tasks: Array.isArray(tasks) ? tasks : [], unaffected });
+    const missed = looking ? [] : overlooked({ system: repos, repos: names, tasks: Array.isArray(tasks) ? tasks : [], unaffected });
     for (const x of missed.filter((x) => x.sure)) problems.push(`${x.name} 用到 ${x.of} 的 ${x.uses}，但没有交代它：要改或要验证就写进 repos，不受影响就写进 unaffected 并说明依据`);
     if (problems.length) throw new Error(`还不能开始：\n- ${problems.join("\n- ")}`);
     const services = [...new Set((Array.isArray(starting) ? starting : []).map(String))];
@@ -338,6 +389,20 @@ export function apply(ctx, config = {}) {
     }
     const specs = repos[SPECS] ?? (childRepos(path.dirname(out[0].path)).map((p) => ({ name: SPECS, path: p })).find((r) => path.basename(r.path) === SPECS));
     return { services, plan, accepted, project: { name: system?.name ?? path.basename(directory) }, repos: out, specs: specs && { name: SPECS, path: specs.path }, guessed: missed.filter((x) => !x.sure) };
+  }
+
+  /** What workers have noted about the repositories of this chat, where the files are still the same. */
+  async function findings(exec, query) {
+    if (!settings.value.notes) return "";
+    const directory = cwdOf(exec.agent);
+    const here = await engine.git.inspect(directory);
+    const out = [];
+    for (const dir of here ? [here.root] : childRepos(directory).slice(0, 30)) {
+      const at = here ?? (await engine.git.inspect(dir));
+      const notes = at ? await engine.notes.recall(at.root, at.head, { about: String(query ?? ""), room: here ? 3000 : 1000 }) : [];
+      if (notes.length) out.push(`${path.basename(at.root)}：\n${notes.map((n) => `- ${n.where}：${n.what}`).join("\n")}`);
+    }
+    return out.length ? `以前的执行者在这些文件里查清的情况，文件到现在没有变过：\n\n${out.join("\n\n")}` : "";
   }
 
   const service = {
@@ -377,7 +442,7 @@ export function apply(ctx, config = {}) {
         const a = t.attempts[args.step - 1];
         if (!a) throw new Error(`任务 ${t.id} 只有 ${t.attempts.length} 个步骤`);
         const head = `${t.title}，步骤 ${args.step}：${engine.roles[a.role]?.name ?? { check: "检查", merge: "合并" }[a.role] ?? a.role}，第 ${a.round} 轮，${a.outcome ?? "进行中"}`;
-        const body = a.childId ? traceText(await traceOf(m.sessionId, a.childId)) : (a.checks ?? []).map((c) => `\`${c.command}\` ${c.ok ? "通过" : `失败，退出码 ${c.code}`}\n${c.tail}`).join("\n\n") || "程序执行的步骤，没有更多记录";
+        const body = a.childId ? traceText(await traceOf(m.sessionId, t, a)) : (a.checks ?? []).map((c) => `\`${c.command}\` ${c.ok ? "通过" : `失败，退出码 ${c.code}`}\n${c.tail}`).join("\n\n") || "程序执行的步骤，没有更多记录";
         return { mission: m.id, text: `${head}\n\n${body}` };
       }
       if (!args.mission && !args.task && engine.list(exec.agent.id).length !== 1) {
@@ -423,10 +488,11 @@ export function apply(ctx, config = {}) {
       return { mission: m.id, text: [extra, missionText(view(m))].filter(Boolean).join("\n\n") };
     },
     /** Every chat's missions, to read only: how something was done before. */
-    search(_exec, args) {
+    async search(exec, args) {
       const found = search(engine.list(), args.query);
       const text = found.slice(0, 8).map((m) => `${missionText(view(m)).slice(0, 1500)}\n时间：${m.createdAt.slice(0, 10)}；项目：${m.project ?? path.basename(m.directory)}${m.deliveredCommit ? `；提交 ${m.deliveredCommit.slice(0, 10)}` : ""}`);
-      return { mission: "", text: found.length ? `找到 ${found.length} 份${found.length > 8 ? "，列出最近 8 份" : ""}：\n\n${text.join("\n\n")}` : "没有找到相关的任务单。" };
+      const facts = await findings(exec, args.query).catch(() => "");
+      return { mission: "", text: [found.length ? `找到 ${found.length} 份${found.length > 8 ? "，列出最近 8 份" : ""}：\n\n${text.join("\n\n")}` : "没有找到相关的任务单。", facts].filter(Boolean).join("\n\n") };
     },
     async requirement(exec, args) {
       const say = (text) => ({ mission: "", text });

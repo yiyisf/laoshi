@@ -17,7 +17,9 @@ export const FIELDS = {
   checkTimeoutMinutes: number("验收", "每条检查命令最长时间（分钟）", "", 1, 240),
   configDir: { group: "验收", label: "本机配置目录", hint: "几个仓库共用的、不提交的开发环境配置放在哪里（完整路径）。启动服务做联合检查时，先在仓库目录里找，再到这里找；没有就留空", type: "text" },
   baseline: { group: "验收", label: "开始前试跑检查", hint: "在没改过的代码上先跑一遍项目的检查，早点发现环境问题和原来就没通过的检查；检查很慢时可以关掉", type: "boolean" },
-  tokenBudget: number("用量与归档", "每份任务单的 token 上限", "超过就暂停，问你要不要继续；0 为不限", 0, 1e10),
+  reuseSessions: { group: "用量与归档", label: "返工时接着原来的会话做", hint: "执行者和评审记得上一轮看过什么，不用从头再读一遍；关掉后每一轮都是新会话", type: "boolean" },
+  notes: { group: "用量与归档", label: "记住查清的情况", hint: "执行者交代在哪个文件查到了什么，之后的任务直接用；文件一改，对应的记录就不再使用。只存在这台机器上", type: "boolean" },
+  tokenBudget: number("用量与归档", "每份任务单的 token 上限", "不含命中缓存的部分。超过就暂停，问你要不要继续；0 为不限", 0, 1e10),
   autoArchiveDays: number("用量与归档", "结束多少天后自动归档", "0 为不自动归档", 0, 3650),
   laoshi: { group: "配合", label: "和 laoshi 配合", hint: "安装了 laoshi 的 dsh 插件时，在这里一起显示需求", type: "boolean" },
 };

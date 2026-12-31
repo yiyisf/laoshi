@@ -20,22 +20,25 @@ export function describeCall({ name: tool, arguments: args }) {
 }
 const kindOf = (tool) => (["bash", "pwsh"].includes(tool) ? "run" : ["write", "edit", "apply_patch", "str_replace_editor"].includes(tool) ? "edit" : ["read", "grep", "glob"].includes(tool) ? "read" : "other");
 
-export function buildTrace(events) {
+/** `from` and `to` (ms) pick one round out of a session that has several. */
+export function buildTrace(events, { from = -Infinity, to = Infinity } = {}) {
   const steps = [];
   const calls = new Map();
-  const sum = { calls: 0, failed: 0, modelMs: 0, toolMs: 0, tokens: 0 };
+  const sum = { calls: 0, failed: 0, modelMs: 0, toolMs: 0, tokens: 0, cached: 0 };
   let thinkingSince = null;
   let model = null;
   let end = null;
-  const start = events[0]?.time ?? null;
-  for (const { type, time, data } of events) {
-    if (type === "model/selection") model = [data.provider, data.model].filter(Boolean).join("/");
-    else if (type === "step/start") thinkingSince = time;
+  const inside = events.filter((e) => e.time >= from && e.time < to);
+  for (const { type, data } of events) if (type === "model/selection") model = [data.provider, data.model].filter(Boolean).join("/");
+  for (const { type, time, data } of inside) {
+    if (type === "step/start") thinkingSince = time;
     else if (type === "assistant/message") {
       const ms = thinkingSince ? time - thinkingSince : 0;
       thinkingSince = null;
       sum.modelMs += ms;
-      sum.tokens += data.usage?.totalTokens ?? 0;
+      const u = data.usage ?? {};
+      sum.tokens += u.inputTokens === undefined ? (u.totalTokens ?? 0) : u.inputTokens + (u.outputTokens ?? 0) + (u.cacheWriteTokens ?? 0);
+      sum.cached += u.cacheReadTokens ?? 0;
       const thought = textOf(data.message?.content, "reasoning") || textOf(data.message?.content, "thinking");
       if (thought.trim()) steps.push({ kind: "think", at: time - ms, ms, title: "思考", text: cut(thought.trim(), 6000) });
       const said = textOf(data.message?.content);
@@ -67,7 +70,7 @@ export function buildTrace(events) {
       if (!step.ok) sum.failed++;
     } else if (type === "turn/end") end = data.reason?.kind ?? null;
   }
-  return { start, end: events.at(-1)?.time ?? null, model, outcome: end, summary: sum, steps };
+  return { start: inside[0]?.time ?? null, end: inside.at(-1)?.time ?? null, model, outcome: end, summary: sum, steps };
 }
 
 const secs = (ms) => `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} 秒`;

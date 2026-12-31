@@ -15,7 +15,8 @@ const taskSchema = {
     depends_on: { type: "array", items: { type: "string" }, description: "要先完成的任务 id。只写真正需要对方结果的，其余会并行" },
     acceptance: { type: "array", items: { type: "string" }, description: "验收标准，逐条可以核对。会改文件的任务必填" },
     checks: { type: "array", items: { type: "string" }, description: "完成后由程序运行的命令，退出码 0 才算过。只写项目里确实存在的命令" + (process.platform === "win32" ? "，写成 npm test 这样直接调用程序的形式；这台机器由 cmd.exe 执行，不要用 PowerShell 或 bash 的语法" : "") },
-    review: { type: "boolean", description: "是否需要独立评审，默认需要。只有错字这类小改动才设为 false" },
+    review: { type: "boolean", description: "是否需要独立评审，默认需要。错字、文案、注释、配置值这类一眼能看清的小改动设为 false" },
+    reports: { type: "array", items: { type: "string" }, description: "把以前调研任务的报告原文交给这个执行者，写成 任务单编号/任务 id，可以是别的任务单的。这样不用重新查，也不用把报告抄进 brief。同一份任务单里用 depends_on 就会自动带上" },
   },
 };
 
@@ -77,7 +78,7 @@ export function apply(ctx) {
         ...(Object.keys(steward.projects).length ? { project: { type: "string", enum: Object.keys(steward.projects), description: "在哪个项目里做，默认是对话所在的目录" } } : {}),
         repos: {
           type: "array",
-          description: "改动涉及几个仓库时必填，也包括只需要一起验证、不改动的仓库。仓库名从 system_map 得到",
+          description: "改动涉及几个仓库时必填，也包括只需要一起验证、不改动的仓库。全部任务都只是调研时，写要看的仓库即可，不用选基线和分支。仓库名从 system_map 得到",
           items: {
             type: "object",
             additionalProperties: false,
@@ -141,7 +142,7 @@ export function apply(ctx) {
 
   tool({
     name: "mission_search",
-    description: "在所有对话的任务单（包括已归档的）里查找以前做过的事：怎么拆的、结果如何、改了哪些文件。只能看，不能改别的对话的任务单。",
+    description: "在所有对话的任务单（包括已归档的）里查找以前做过的事：怎么拆的、结果如何、改了哪些文件；还会列出以前的执行者在这个项目的哪些文件里查清了什么。只能看，不能改别的对话的任务单。",
     parameters: { type: "object", additionalProperties: false, properties: { query: { type: "string", description: "关键词，空格分开表示都要出现；不写则列出最近的" } } },
     execute: async (args, exec) => steward.search(exec, args),
   });

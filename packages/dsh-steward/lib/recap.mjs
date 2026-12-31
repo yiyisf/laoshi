@@ -5,8 +5,8 @@ import { DELIVERY, MISSION_STATUS, STATUS } from "./engine.mjs";
 const minutes = (from, to) => (from && to ? `${Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 60_000))} 分钟` : "—");
 const cell = (s) => String(s ?? "").replace(/\s+/g, " ").replace(/\|/g, "\\|");
 
-export function recap(m, { names, tokens }) {
-  const out = [`# ${m.title}`, "", m.goal, "", `- 状态：${MISSION_STATUS[m.status]}${m.deliveredCommit ? `，提交 \`${m.deliveredCommit.slice(0, 10)}\` 合并到 \`${m.baseBranch}\`` : ""}`, `- 项目：${m.project ?? m.directory}`, `- 时间：${m.createdAt.slice(0, 16).replace("T", " ")}（UTC），用时 ${minutes(m.startedAt ?? m.createdAt, m.deliveredAt ?? m.endedAt)}`, `- 用量：${tokens.toLocaleString("en-US")} token`];
+export function recap(m, { names, tokens, cached = 0 }) {
+  const out = [`# ${m.title}`, "", m.goal, "", `- 状态：${MISSION_STATUS[m.status]}${m.deliveredCommit ? `，提交 \`${m.deliveredCommit.slice(0, 10)}\` 合并到 \`${m.baseBranch}\`` : ""}`, `- 项目：${m.project ?? m.directory}`, `- 时间：${m.createdAt.slice(0, 16).replace("T", " ")}（UTC），用时 ${minutes(m.startedAt ?? m.createdAt, m.deliveredAt ?? m.endedAt)}`, `- 用量：${tokens.toLocaleString("en-US")} token${cached ? `，另有 ${cached.toLocaleString("en-US")} 命中缓存` : ""}`];
   if (m.stat) out.push(`- 改动：${m.stat.files} 个文件，+${m.stat.add} -${m.stat.del}`);
   if (m.lastChecks?.length) out.push(`- 总检查：${m.lastChecks.map((c) => `\`${c.command}\` ${c.ok ? "通过" : "没通过"}`).join("；")}`);
   if (m.repos) {
@@ -15,7 +15,7 @@ export function recap(m, { names, tokens }) {
   }
   if (m.contracts?.length) out.push("", "## 仓库之间的约定", "", ...m.contracts.flatMap((c) => [`### ${c.title}`, "", `${c.provider} 提供，${c.consumers.join("、")} 使用。${COMPAT[c.compat]}${c.transition ? `；过渡办法：${c.transition}` : ""}`, "", c.detail, ""]));
   out.push("", "## 任务", "", "| 任务 | 结果 | 轮次 | 改动 | 说明 |", "| --- | --- | --- | --- | --- |");
-  for (const t of m.tasks) out.push(`| ${cell(t.title)} | ${STATUS[t.status]} | ${Math.max(1, ...t.attempts.map((a) => a.round))} | ${t.stat ? `+${t.stat.add} -${t.stat.del}` : "—"} | ${cell(t.summary)} |`);
+  for (const t of m.tasks) out.push(`| ${cell(t.title)} | ${t.unchanged ? "没有需要改的" : STATUS[t.status]} | ${Math.max(1, ...t.attempts.map((a) => a.round))} | ${t.stat ? `+${t.stat.add} -${t.stat.del}` : "—"} | ${cell(t.summary)} |`);
   const back = m.tasks.flatMap((t) => t.attempts.filter((a) => a.outcome === "不通过").map((a) => ({ t, a })));
   if (back.length) {
     out.push("", "## 退回过的地方", "");

@@ -39,6 +39,7 @@ export function normalizeTasks(input, { roles, existing = [], repos }) {
       acceptance: list(raw?.acceptance),
       checks: list(raw?.checks),
       review: raw?.review !== false,
+      reports: [...new Set(list(raw?.reports))],
     };
     if (repos) {
       task.repo = text(raw?.repo);

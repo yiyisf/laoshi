@@ -3,14 +3,16 @@
 //
 // A task goes through phases:  work → check → review → merge → done
 // Any phase can send it back to `work` with the reason; after `maxRounds` of that it is `blocked`
-// and the steward (a model, in the person's chat) hears about it. Every worker turn is a fresh
-// agent in the task's own worktree, so a first run, a rework and a resume after a restart are the
-// same operation with a different briefing.
+// and the steward (a model, in the person's chat) hears about it. A task's first turn is a fresh
+// agent in the task's own worktree; later rounds go to the same agent, which knows the code by then.
+// Where that is not possible, any turn can also be done by a fresh one with a different briefing.
 //
 // The engine knows nothing about dsh. Everything it needs from the host comes through `ports`:
 //   spawn({ mission, task, role, label, prompt, cwd }) → { childId, result: Promise<{ stopReason, text, diagnostic }>, dispose() }
 //   run({ mission, command, cwd, signal, timeoutMs }) → { ok, code, output, timedOut }
-//   steer(mission, childId, text), notify(mission, text), usage(childId) → number | null
+//   resume({ mission, task, role, childId, prompt }) → as spawn; throws when that agent cannot go on
+//   steer(mission, childId, text), notify(mission, text)
+//   usage(childId, above) → { fresh, cached } of the whole session, once more than `above` is known, or null
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -22,7 +24,8 @@ import { compare, INTERFACE_FILES, read, unanswered, withTypes } from "./interfa
 import { secretsAdded } from "./secrets.mjs";
 import { dropLinks, goWork, installCommand, LENT, lentDir, localRepository, markTouched, mavenOptions, modulesIn, neededBy } from "./packages.mjs";
 import { addressName, answers, bootJar, broke, findConfig, freePort, inspectCode, isolation, javaOptions, listening, mask, portIn, READ, secretValues, settingsIn } from "./services.mjs";
-import { checkFeedback, readVerdict, readWorkerReport, reviewerPrompt, reviewFeedback, workerPrompt } from "./prompts.mjs";
+import { createNotes } from "./notes.mjs";
+import { checkFeedback, readVerdict, readWorkerReport, reviewerFollowUp, reviewerPrompt, reviewFeedback, surroundings, workerFollowUp, workerPrompt } from "./prompts.mjs";
 
 export const DEFAULTS = {
   concurrency: 3, // per chat: a chat's agents share one pool in dsh
@@ -32,6 +35,8 @@ export const DEFAULTS = {
   checkTimeoutMinutes: 10,
   tokenBudget: 0, // per mission; 0 is no limit
   autoArchiveDays: 14, // 0 is never
+  reuseSessions: true, // later rounds go to the agent that did the earlier ones
+  notes: true, // keep what workers found out, for the next ones
   baseline: true, // run the checks a repository always has once on the untouched code
   links: ["node_modules"],
   configDir: "", // where this person keeps settings that are not in git, for several repositories
@@ -41,6 +46,7 @@ export const DEFAULTS = {
 };
 const MAX_FAULTS = 3;
 const MAX_RESUMES = 5;
+const MAX_TURNS = 6; // of one agent: after that its history costs more than a fresh look
 const tail = (s, n = 4000) => (s.length > n ? `…${s.slice(-n)}` : s);
 const now = () => new Date().toISOString();
 const RANK = { high: 0, normal: 1, low: 2 };
@@ -56,7 +62,13 @@ export const holders = (m) => m.repos ?? (m.kind === "git" ? [m] : []);
 const holderOf = (m, t) => (m.repos ? m.repos.find((r) => r.name === t.repo) : m);
 const said = (r, message) => (r.commit ? r.commit.replaceAll("{title}", message) : message);
 const OVER = ["finished", "delivered", "cancelled"];
-export const tokensOf = (m) => m.tasks.reduce((n, t) => n + t.attempts.reduce((k, a) => k + (a.tokens ?? 0), 0), 0);
+const total = (m, key) => m.tasks.reduce((n, t) => n + t.attempts.reduce((k, a) => k + (a[key] ?? 0), 0), 0);
+/** What a mission used. Input the provider had cached costs a fraction, so it is counted by itself. */
+export const tokensOf = (m) => total(m, "tokens");
+export const cachedOf = (m) => total(m, "cached");
+/** Whether a task's result is a change, to be merged. */
+export const changes = (t) => t.writes && t.status === "done" && !t.unchanged;
+const reading = (m) => !m.tasks.some((t) => t.writes);
 
 /** The project's own Maven when its checks use that one. */
 const mavenOf = (r) => (![...r.checks, ...(r.taskChecks ?? [])].some((c) => /\bmvnw\b/.test(c)) ? "mvn" : process.platform === "win32" ? "mvnw.cmd" : "sh ./mvnw");
@@ -70,6 +82,7 @@ export class Engine {
     this.git = git;
     this.ports = ports;
     this.roles = roles;
+    this.notes = createNotes(store.dir, git);
     this.config = { ...DEFAULTS, ...Object.fromEntries(Object.entries(config).filter(([, v]) => v !== undefined)) };
     this.log = log;
     this.live = new Map(); // "mission/task" → { controller, childId }
@@ -133,6 +146,7 @@ export class Engine {
     const planned = normalizeTasks(tasks, { roles: this.roles, repos: repos?.map((r) => r.name) });
     if (typeof goal !== "string" || goal.trim().length < 5) throw new PlanError(["goal 要写清这件事做成什么样"]);
     if (after) this.mission(after);
+    this.assertReports(planned);
     const m = {
       schema: 1,
       id: `m${new Date().toISOString().slice(5, 10).replace("-", "")}-${crypto.randomBytes(3).toString("hex")}`,
@@ -178,9 +192,8 @@ export class Engine {
     if (m.repos) await this.setupRepos(m);
     const repo = m.repos ? null : await this.git.inspect(m.directory);
     if (repo) {
-      Object.assign(m, { kind: "git", repo: repo.root, baseBranch: repo.branch, baseCommit: repo.head, branch: `steward/${m.id}/main`, dirtyAtStart: repo.dirty });
-      m.tree = await this.locked(`repo:${m.repo}`, () => this.git.addWorktree(m.repo, this.treeDir(m, "main"), m.branch, repo.head));
-      this.link(m, m.tree);
+      Object.assign(m, { kind: "git", repo: repo.root, baseBranch: repo.branch, baseCommit: repo.head, branch: null, dirtyAtStart: repo.dirty });
+      await this.ground(m, !reading(m));
     }
     m.status = "running";
     m.startedAt = now();
@@ -188,6 +201,39 @@ export class Engine {
     this.event(m, `开始：${m.tasks.length} 个任务`);
     this.save(m);
     this.tryChecks(m);
+  }
+
+  /**
+   * The mission's own worktrees. A mission that only reads has them on no branch; the branch is made
+   * when the first task that writes comes along, also when that is after the mission had finished.
+   */
+  ground(m, writes) {
+    return this.locked(`ground:${m.id}`, async () => {
+      for (const r of [...holders(m), ...(m.specs ? [m.specs] : [])]) {
+        const at = r.at ?? r.baseCommit;
+        const dir = m.repos ? path.join(this.treeDir(m, "main"), r.dir) : this.treeDir(m, "main");
+        const name = r === m.specs ? null : m.repos ? m.workBranch : `steward/${m.id}/main`;
+        await this.locked(`repo:${r.repo}`, async () => {
+          if (r.tree && (r.branch || !writes || !name)) return;
+          if (r.tree) await this.git.startBranch(r.tree, name);
+          else if ((r.branch || writes) && name) r.tree = await this.git.addWorktree(r.repo, dir, name, at);
+          else r.tree = await this.git.addDetached(r.repo, dir, at);
+          if (writes && name) r.branch = name;
+        });
+        if (r !== m.specs) this.link(r, r.tree);
+      }
+      this.save(m);
+    });
+  }
+  /** Give back everything `ground` made; branches only where they hold nothing that is not in the base. */
+  clear(m) {
+    return this.locked(`ground:${m.id}`, async () => {
+      for (const r of shelf(m)) await this.dropTree(m, r);
+      for (const r of holders(m)) {
+        await this.dropTree(m, r);
+        for (const b of [...m.tasks.filter((t) => !m.repos || t.repo === r.name).map((t) => t.branch), r.branch].filter(Boolean)) await this.git.dropBranch(r.repo, b, r.baseCommit);
+      }
+    });
   }
 
   /**
@@ -199,33 +245,20 @@ export class Engine {
     const dirs = m.repos.map((r) => r.dir?.toLowerCase());
     if (new Set(dirs).size !== dirs.length) problems.push("有两个仓库的目录名相同，它们要并排放，不能同名");
     if (problems.length) throw new PlanError([...new Set(problems)]);
-    const made = [];
+    if (m.specs) {
+      const x = await this.git.inspect(m.specs.path);
+      if (!x) delete m.specs;
+      else Object.assign(m.specs, { repo: x.root, dir: path.basename(x.root), at: x.head });
+    }
     try {
-      for (const r of m.repos) {
-        r.branch = m.workBranch;
-        r.tree = await this.locked(`repo:${r.repo}`, () => this.git.addWorktree(r.repo, path.join(this.treeDir(m, "main"), r.dir), r.branch, r.baseCommit));
-        made.push(r);
-        this.link(r, r.tree);
-      }
-      if (m.specs) {
-        const x = await this.git.inspect(m.specs.path);
-        if (!x) delete m.specs;
-        else {
-          Object.assign(m.specs, { repo: x.root, dir: path.basename(x.root), at: x.head });
-          m.specs.tree = await this.locked(`repo:${x.root}`, () => this.git.addDetached(x.root, path.join(this.treeDir(m, "main"), m.specs.dir), x.head));
-        }
-      }
+      await this.ground(m, !reading(m));
     } catch (e) {
-      for (const r of made) {
-        await this.git.removeWorktree(r.repo, r.tree, this.config.links);
-        await this.git.dropBranch(r.repo, r.branch, r.baseCommit);
-        r.tree = null;
-      }
+      await this.clear(m);
       throw e;
     }
     m.kind = "git";
     m.order = deliveryOrder(m.repos, m.tasks);
-    for (const r of m.repos) this.event(m, `${r.name}：从 ${r.baseBranch}（${r.baseCommit.slice(0, 8)}）切出 ${r.branch}${r.notes.length ? `。${r.notes.join("；")}` : ""}`);
+    for (const r of m.repos) this.event(m, `${r.name}：${r.branch ? `从 ${r.baseBranch}（${r.baseCommit.slice(0, 8)}）切出 ${r.branch}` : `只读，看的是 ${r.baseBranch ?? "现在检出的提交"}（${r.baseCommit.slice(0, 8)}）`}${r.notes.length ? `。${r.notes.join("；")}` : ""}`);
   }
 
   /** Where work in one repository starts: fills in the entry, and returns what stands in the way. */
@@ -235,6 +268,11 @@ export class Engine {
     const problems = [];
     Object.assign(r, { repo: at.root, dir: path.basename(at.root), dirtyAtStart: at.dirty, notes: [], remote: await this.git.remoteOf(at.root) });
     r.deliver ||= r.remote ? "push" : "merge";
+    if (reading(m) && !r.baseBranch) {
+      // Only to be read, and nobody said which version: what the person has checked out.
+      Object.assign(r, { baseBranch: at.branch, baseCommit: at.head, at: at.head });
+      return [];
+    }
     const local = await this.git.resolve(r.repo, `refs/heads/${r.baseBranch}`);
     // Merging happens in the person's own branch, so that is what the work has to fit onto.
     let from = local;
@@ -247,6 +285,7 @@ export class Engine {
     }
     if (!from) problems.push(`${r.name}：${r.deliver === "push" ? "远程" : "本地"}没有分支 ${r.baseBranch}`);
     r.baseCommit = r.at = from;
+    if (reading(m)) return problems;
     if (!(await this.git.validBranch(r.repo, m.workBranch))) return [...problems, `${m.workBranch} 不能用作分支名`];
     if (m.workBranch === r.baseBranch || r.protected?.some((p) => matches(p, m.workBranch))) problems.push(`${r.name}：${m.workBranch} 是受保护的分支，不能直接在上面改`);
     else if (await this.git.resolve(r.repo, `refs/heads/${m.workBranch}`)) problems.push(`${r.name}：已经有分支 ${m.workBranch}，请换一个分支名`);
@@ -262,7 +301,7 @@ export class Engine {
    */
   tryChecks(m) {
     const todo = holders(m).map((r) => [r, [...new Set([...(r.taskChecks ?? []), ...r.checks])]]).filter(([, c]) => c.length);
-    if (!this.config.baseline || !todo.length || this.trials.has(m.id)) return;
+    if (!this.config.baseline || !todo.length || this.trials.has(m.id) || reading(m)) return;
     const controller = new AbortController();
     const run = async () => {
       const bad = [];
@@ -341,6 +380,8 @@ export class Engine {
     const m = this.mission(id);
     this.assertOpen(m);
     const added = normalizeTasks(input, { roles: this.roles, existing: m.tasks, repos: m.repos?.map((r) => r.name) });
+    this.assertReports(added);
+    if (m.repos && reading(m) && added.some((t) => t.writes)) throw new PlanError(["这份任务单只是查看几个仓库，没有选定基线、约定和工作分支。要改代码，请另开一份任务单，并在任务的 reports 里写上这份的报告（任务单编号/任务 id），执行者就不用重新查"]);
     m.tasks.push(...added.map((t) => this.newTask(t, m)));
     this.event(m, `追加任务：${added.map((t) => t.title).join("、")}`);
     this.wake(m);
@@ -446,7 +487,7 @@ export class Engine {
     await Promise.all([...open.map((t) => this.halt(m, t.id)), this.halt(m, "")]);
     await this.stopTrial(m);
     for (const t of open) await this.shelve(m, t);
-    for (const r of [...holders(m), ...shelf(m)]) await this.dropTree(m, r);
+    await this.clear(m); // branches with work on them stay
     this.save(m);
     await this.advance();
     this.pump();
@@ -497,7 +538,7 @@ export class Engine {
   /** Why the result cannot be merged into the person's branch right now, or null. */
   async deliverable(id) {
     const m = this.mission(id);
-    if (m.kind !== "git" || !m.tasks.some((t) => t.writes && t.status === "done")) return "这份任务单没有要合并的改动";
+    if (m.kind !== "git" || !m.tasks.some(changes)) return "这份任务单没有要合并的改动";
     if (m.status !== "ready") return `任务单现在是“${MISSION_STATUS[m.status]}”，全部任务完成并通过总检查后才能合并`;
     if (m.repos) return null; // each repository is looked at when it is delivered
     const at = await this.git.inspect(m.repo);
@@ -814,6 +855,20 @@ export class Engine {
     if (m.status === "delivering") throw new Error("正在合并，请稍后再试");
     if (["delivered", "cancelled"].includes(m.status)) throw new Error(`任务单 ${m.id} 已经${MISSION_STATUS[m.status]}，请新开一份`);
   }
+  /** `reports: ["mission/task"]` on a task: earlier findings its worker gets to read. */
+  reportsOf(t) {
+    return (t.reports ?? []).map((ref) => {
+      const [id, task] = ref.split("/");
+      const m = this.store.missions.get(id);
+      const from = m?.tasks.find((x) => x.id === task);
+      const body = from && this.store.readReport(m, task);
+      return { ref, title: from?.title, at: from?.endedAt ?? m?.createdAt, body };
+    });
+  }
+  assertReports(tasks) {
+    const missing = tasks.flatMap((t) => this.reportsOf(t).filter((r) => !r.body).map((r) => `${t.id}：没有报告 ${r.ref}。写成 任务单编号/任务 id，只有调研任务有报告`));
+    if (missing.length) throw new PlanError(missing);
+  }
 
   /** Start whatever can start: urgent missions first, then the older ones. */
   pump() {
@@ -873,9 +928,13 @@ export class Engine {
     const { signal } = entry.controller;
     const h = holderOf(m, t);
     if (m.kind === "git" && !t.tree) {
-      t.branch = `steward/${m.id}/${t.id}`;
+      const first = t.writes && !h.branch;
+      await this.ground(m, t.writes);
+      if (first) this.tryChecks(m);
       const dir = m.repos ? path.join(this.treeDir(m, `t-${t.id}`), h.dir) : this.treeDir(m, t.id);
-      t.tree = await this.locked(`repo:${h.repo}`, () => this.git.addWorktree(h.repo, dir, t.branch, h.branch));
+      const from = await this.git.head(h.tree);
+      if (t.writes) t.branch = `steward/${m.id}/${t.id}`;
+      t.tree = await this.locked(`repo:${h.repo}`, () => (t.writes ? this.git.addWorktree(h.repo, dir, t.branch, from) : this.git.addDetached(h.repo, dir, from)));
       this.link(h, t.tree);
       t.base = await this.git.head(t.tree);
       this.save(m);
@@ -905,16 +964,20 @@ export class Engine {
   async phase_work(m, t, entry) {
     const kind = t.next;
     const env = t.writes ? await this.lend(m, t.repo, t.tree?.path, entry.controller.signal) : null;
+    const repos = this.around(m, t);
     const r = await this.agentTurn(m, t, entry, {
       role: t.role,
       kind,
-      prompt: workerPrompt({ mission: m, repos: this.around(m, t), env, task: t, kind, feedback: t.feedback, readReport: (id) => this.store.readReport(m, id) }),
+      around: surroundings({ repos, env }),
+      prompt: async () => workerPrompt({ mission: m, repos, env, task: t, kind, feedback: t.feedback, notes: await this.known(m, t), reports: this.reportsOf(t).filter((x) => x.body), readReport: (id) => this.store.readReport(m, id) }),
+      followUp: (_last, around) => workerFollowUp({ task: t, kind, feedback: t.feedback, around }),
     });
     if (!r) return; // a fault, already dealt with
     const h = holderOf(m, t);
     const report = readWorkerReport(r.text);
     if (report.status === "blocked") return this.block(m, t, report.question, { asks: true });
     t.summary = report.summary;
+    if (report.notes.length) t.notes = [...report.notes, ...(t.notes ?? [])].slice(0, 16);
     if (!t.writes) {
       if (!report.body) return this.again(m, t, "resume", "## 上一轮没有交报告\n\n最后一条消息是空的。请给出完整报告。", "没有交报告");
       this.store.writeReport(m, t.id, report.body);
@@ -931,10 +994,16 @@ export class Engine {
     }
     await this.git.commitAll(t.tree, h.repo, said(h, `${t.title}\n\n${t.summary ?? ""}`.trim()), this.config.links);
     const stat = await this.git.diffStat(t.tree, t.base);
+    delete t.unchanged;
     if (!stat.files.length) {
-      if (t.emptyOnce) return this.block(m, t, `执行者两次都没有产生任何改动。它的说明：${t.summary || "（无）"}`);
-      t.emptyOnce = true;
-      return this.again(m, t, "rework", "## 没有检测到改动\n\n工作目录里没有任何文件改动。请实际完成修改；如果确实不需要改，用 blocked 说明依据。", "没有产生改动");
+      // Asked once whether that is meant; after that the checks decide, and the steward hears the grounds.
+      if (report.status !== "unchanged" && !t.emptyOnce) {
+        t.emptyOnce = true;
+        return this.again(m, t, "rework", "## 没有检测到改动\n\n工作目录里没有任何文件改动。该改的请实际改好；确实什么都不用改时，把 status 写成 unchanged，在 summary 里写明依据。", "没有产生改动");
+      }
+      t.unchanged = true;
+      delete t.stat;
+      return this.go(t, "check");
     }
     t.stat = { files: stat.files.length, add: stat.add, del: stat.del };
     this.go(t, "check");
@@ -951,6 +1020,7 @@ export class Engine {
     await this.strayed(m, t); // what a check wrote next door is nobody's work
     if (failed) return this.again(m, t, "rework", checkFeedback(failed), `检查没通过：${failed.command}`);
     if (t.checks.length) this.event(m, `检查通过：${t.title}`, { task: t.id });
+    if (t.unchanged) return this.go(t, "end");
     const wrong = m.repos && (await this.inspectChange(m, t));
     if (wrong) return this.again(m, t, "rework", wrong.feedback, wrong.why);
     // Without git there is no diff to show a reviewer.
@@ -962,8 +1032,17 @@ export class Engine {
     const stat = await this.git.diffStat(t.tree, base);
     let verdict = null;
     const env = await this.lend(m, t.repo, t.tree.path, entry.controller.signal);
+    const repos = this.around(m, t);
+    const seen = await this.git.head(t.tree);
     for (let i = 0; i < 2 && !verdict; i++) {
-      const r = await this.agentTurn(m, t, entry, { role: "reviewer", kind: "review", prompt: reviewerPrompt({ mission: m, repos: this.around(m, t), env, task: t, base, stat, again: i > 0 }) });
+      const r = await this.agentTurn(m, t, entry, {
+        role: "reviewer",
+        kind: "review",
+        seen,
+        around: surroundings({ repos, env }, true),
+        prompt: async () => reviewerPrompt({ mission: m, repos, env, task: t, base, stat, notes: await this.known(m, t), again: i > 0 }),
+        followUp: (last, around) => reviewerFollowUp({ task: t, base, last, around }),
+      });
       await this.git.discard(t.tree, this.config.links); // a reviewer changes nothing
       if (!r) return;
       verdict = readVerdict(r.text);
@@ -1119,24 +1198,72 @@ export class Engine {
   }
 
   async finish(m, t) {
-    if (t.tree) await this.dropTree(m, t);
+    if (t.tree) {
+      await this.remember(m, t).catch((e) => this.log({ mission: m.id, task: t.id, notes: String(e?.message ?? e) }));
+      await this.dropTree(m, t);
+    }
     Object.assign(t, { status: "done", phase: "done", endedAt: now(), feedback: "" });
-    this.event(m, `完成：${t.title}`, { task: t.id, level: "ok" });
+    this.event(m, `${t.unchanged ? "完成，没有需要改的" : "完成"}：${t.title}`, { task: t.id, level: "ok" });
+  }
+
+  /** What the worker says it found out, kept for the repository it is about. */
+  async remember(m, t) {
+    const notes = t.notes ?? [];
+    delete t.notes;
+    if (!this.config.notes || !notes.length) return;
+    const h = holderOf(m, t);
+    const next = m.repos ? [...m.repos, ...shelf(m)] : [];
+    const beside = (n) => next.find((r) => r !== h && n.where.startsWith(`../${r.dir}/`));
+    await this.notes.keep(h.repo, t.commit ?? (await this.git.head(t.tree)), notes.filter((n) => !n.where.startsWith("../")), t.title);
+    for (const r of next) await this.notes.keep(r.repo, r.at, notes.filter((n) => beside(n) === r).map((n) => ({ ...n, where: n.where.slice(r.dir.length + 4) })), t.title);
+  }
+  /** What is known of the task's repository and, more briefly, of those beside it. */
+  async known(m, t) {
+    if (!this.config.notes || !t.tree) return [];
+    const h = holderOf(m, t);
+    const about = `${t.title}\n${t.brief}\n${t.acceptance.join("\n")}`;
+    try {
+      const out = await this.notes.recall(h.repo, await this.git.head(t.tree), { about });
+      for (const r of m.repos ? [...m.repos, ...shelf(m)] : []) if (r !== h) out.push(...(await this.notes.recall(r.repo, r.at, { about, room: 600 })).map((n) => ({ ...n, where: `../${r.dir}/${n.where}` })));
+      return out;
+    } catch (e) {
+      this.log({ mission: m.id, task: t.id, notes: String(e?.message ?? e) });
+      return [];
+    }
+  }
+
+  /** The agent of an earlier round that can go on, or null: it has to be the same kind, and not have gone wrong. */
+  earlier(t, role, as) {
+    if (!this.config.reuseSessions || !this.ports.resume) return null;
+    const a = t.attempts.findLast((x) => x.role === role && x.childId);
+    if (!a || a.as !== as || !a.endedAt || ["超时", "超出长度", "拒绝", "被中断"].includes(a.outcome)) return null;
+    if (a.outcome === "出错" && t.faults > 1) return null; // its history may be what the model chokes on
+    return t.attempts.filter((x) => x.childId === a.childId).length < MAX_TURNS ? a : null;
   }
 
   /** One turn of one agent. Returns null when it did not finish and the task's next step is set. */
-  async agentTurn(m, t, entry, { role, kind, prompt }) {
+  async agentTurn(m, t, entry, { role, kind, prompt, followUp, around = "", seen }) {
     const { signal } = entry.controller;
     const def = this.roles[role] ?? { ...this.roles.builder, writes: t.writes }; // a role taken out of the settings meanwhile
-    const attempt = { role, kind, round: t.round + 1, startedAt: now(), childId: null };
+    const as = JSON.stringify([def.model ?? null, def.preset ?? null]);
+    const told = crypto.createHash("sha256").update(around).digest("hex").slice(0, 12);
+    const attempt = { role, kind, round: t.round + 1, startedAt: now(), childId: null, as, told, ...(seen ? { seen } : {}) };
+    let last = this.earlier(t, role, as);
     const label = `${def.name}：${t.title}${kind === "first" || (kind === "review" && !t.round) ? "" : `（${{ review: `第 ${t.round + 1} 次`, rework: "返工", resume: "续做", answer: "答复后继续", conflict: "解决冲突" }[kind]}）`}`;
     let run;
     for (;;) {
       if (signal.aborted) throw new Leave();
       try {
-        run = await this.ports.spawn({ mission: m, task: t, role: def, label, prompt, cwd: t.tree?.path ?? m.directory });
+        run = last
+          ? await this.ports.resume({ mission: m, task: t, role: def, childId: last.childId, prompt: followUp(last, last.told === told ? "" : around) })
+          : await this.ports.spawn({ mission: m, task: t, role: def, label, prompt: await prompt(), cwd: t.tree?.path ?? m.directory });
         break;
       } catch (e) {
+        if (last && e?.code !== "ACTIVATION_LIMIT_REACHED") {
+          this.log({ mission: m.id, task: t.id, notResumed: String(e?.message ?? e).slice(0, 400) });
+          last = null; // a fresh one can do it as well, it only has to look around first
+          continue;
+        }
         if (e?.code !== "ACTIVATION_LIMIT_REACHED") {
           await this.fault(m, t, signal, `启动执行者失败：${e?.message ?? e}`, t.next);
           return null;
@@ -1189,9 +1316,14 @@ export class Engine {
   }
 
   countUsage(m, attempt) {
-    this.ports.usage(attempt.childId).then((n) => {
-      if (!n || this.closed) return;
-      attempt.tokens = n;
+    // A session's figures only grow: a later round's share is what came on top of the earlier ones.
+    this.locked(`usage:${attempt.childId}`, async () => {
+      const before = { tokens: 0, cached: 0 };
+      for (const a of m.tasks.flatMap((t) => t.attempts)) if (a !== attempt && a.childId === attempt.childId) for (const k of Object.keys(before)) before[k] += a[k] ?? 0;
+      const u = await this.ports.usage(attempt.childId, before.tokens);
+      if (!u || this.closed) return;
+      attempt.tokens = Math.max(0, u.fresh - before.tokens);
+      attempt.cached = Math.max(0, u.cached - before.cached);
       this.save(m);
       this.watchBudget(m);
     }).catch(() => {});
@@ -1203,7 +1335,7 @@ export class Engine {
     if (!limit || used <= limit || m.status !== "running") return;
     m.status = "paused";
     m.overBudget = true;
-    this.event(m, `用量超过上限，暂停（已用 ${used} token）`, { level: "warn" });
+    this.event(m, `用量超过上限，暂停（已用 ${used} token，不含缓存）`, { level: "warn" });
     this.save(m);
     this.notice(m, `已经用了 ${used} token，超过每份任务单 ${limit} 的上限，所以暂停了，正在做的一步会先做完。请告诉用户目前的进展，问要不要继续；继续用 resume，会再给 ${this.config.tokenBudget} 的额度。`);
   }
@@ -1617,7 +1749,7 @@ export class Engine {
   }
 
   async conclude(m, signal) {
-    const changed = m.kind === "git" && m.tasks.some((t) => t.writes && t.status === "done");
+    const changed = m.kind === "git" && m.tasks.some(changes);
     const cwd = m.kind === "git" && !m.repos ? m.tree.path : m.directory;
     const before = m.tasks.length;
     if ((m.repos ? m.checks.length || m.repos.some((r) => r.checks.length) : m.checks.length) && (changed || m.kind === "plain")) {
@@ -1635,20 +1767,17 @@ export class Engine {
       }
     }
     if (changed) await this.measure(m);
+    else {
+      await this.stopTrial(m);
+      await this.clear(m);
+      if (m.status !== "running" || m.tasks.length !== before) return; // new work gets its worktrees again
+    }
     m.status = changed ? "ready" : "finished";
     m.endedAt = now();
-    if (!changed) {
-      await this.stopTrial(m);
-      for (const r of shelf(m)) await this.dropTree(m, r);
-      for (const r of holders(m)) {
-        await this.dropTree(m, r);
-        for (const b of [...m.tasks.filter((t) => !m.repos || t.repo === r.name).map((t) => t.branch).filter(Boolean), r.branch]) await this.git.dropBranch(r.repo, b, r.baseCommit);
-      }
-    }
     this.event(m, changed ? (m.repos ? "全部完成，等待交付" : "全部完成，等待合并") : "全部完成", { level: "ok" });
     if (!changed) this.advance();
-    const results = m.tasks.filter((t) => t.status === "done").map((t) => `- ${t.title}（${t.id}）：${tail(t.summary ?? "", 500)}`);
-    this.notice(m, `${changed ? m.repos ? `全部完成，每个仓库都有自己的分支 ${m.workBranch}，还没有交付：\n${m.order.map((n) => m.repos.find((r) => r.name === n)).filter((r) => r.stat.files).map((r, i) => `${i + 1}. ${r.name} → ${r.baseBranch}：${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}`).join("\n")}\n${this.unproven(m)}` : `全部完成并通过验收，改动在分支 ${m.branch}（${m.stat.files} 个文件，+${m.stat.add} -${m.stat.del}），还没有合并到 ${m.baseBranch ?? "用户的分支"}。` : "全部完成。"}\n${results.join("\n")}`);
+    const results = m.tasks.filter((t) => t.status === "done").map((t) => `- ${t.title}（${t.id}）${t.unchanged ? `：没有需要改的，${t.checks.length ? "检查也通过" : "没有自动检查可以证明，请核对执行者给的依据"}。依据` : ""}：${tail(t.summary ?? "", 500)}`);
+    this.notice(m, `${changed ? m.repos ? `全部完成，每个仓库都有自己的分支 ${m.workBranch}，还没有交付：\n${m.order.map((n) => m.repos.find((r) => r.name === n)).filter((r) => r.stat.files).map((r, i) => `${i + 1}. ${r.name} → ${r.baseBranch}：${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}`).join("\n")}\n${this.unproven(m)}` : `全部完成并通过验收，改动在分支 ${m.branch}（${m.stat.files} 个文件，+${m.stat.add} -${m.stat.del}），还没有合并到 ${m.baseBranch ?? "用户的分支"}。` : m.kind === "git" ? "全部完成，仓库没有改动，也没有留下分支。" : "全部完成。"}\n${results.join("\n")}`);
   }
 
   async measure(m) {
@@ -1771,7 +1900,7 @@ export class Engine {
   /** A cancelled task's half-done work stays on its branch; only the directory goes. */
   async shelve(m, t) {
     if (!t.tree) return;
-    if (!fs.existsSync(path.join(t.tree.gitDir, "MERGE_HEAD"))) await this.git.commitAll(t.tree, holderOf(m, t).repo, `未完成（已取消）：${t.title}`, this.config.links).catch(() => {});
+    if (t.branch && !fs.existsSync(path.join(t.tree.gitDir, "MERGE_HEAD"))) await this.git.commitAll(t.tree, holderOf(m, t).repo, `未完成（已取消）：${t.title}`, this.config.links).catch(() => {});
     await this.dropTree(m, t);
     this.save(m);
   }

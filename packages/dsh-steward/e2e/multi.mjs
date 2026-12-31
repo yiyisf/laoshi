@@ -21,6 +21,15 @@ function make(dir, name, files, branches = []) {
   return { at, remote };
 }
 
+/** Whether a service started from this run is still there; another run may be going on beside it. */
+const serving = (out) => fs.readdirSync("/proc").filter((p) => /^\d+$/.test(p)).some((p) => {
+  try {
+    return /server\.mjs\0\d+/.test(fs.readFileSync(`/proc/${p}/cmdline`, "utf8")) && fs.readlinkSync(`/proc/${p}/cwd`).startsWith(fs.realpathSync(out));
+  } catch {
+    return false; // gone meanwhile
+  }
+});
+
 export async function run({ page, shot, until, sleep, check, mission, modelCalls, out }) {
   const dir = path.join(out, "mall");
   const pom = (id, ...deps) => `<project><groupId>com.mall</groupId><artifactId>${id}</artifactId><dependencies>${deps.map((dep) => `<dependency><groupId>com.mall</groupId><artifactId>${dep}</artifactId></dependency>`).join("")}</dependencies></project>\n`;
@@ -74,7 +83,7 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   const use = m.tasks.find((t) => t.id === "use");
   check("改过的公共包提供给使用方，不写进个人仓库", use.lastChecks.some((c) => c.ok && /maven\.repo\.local/.test(c.command)) && /MAVEN_OPTS/.test(told) && !fs.existsSync(path.join(out, "personal")) && m.shared.length === 1);
   check("启动服务前请用户同意，写明用到的本机配置", asked);
-  check("改动的服务在本机一起启动，用完停掉，配置收回", m.joint?.ok && m.joint.services.length === 2 && !fs.existsSync(path.join(repo("stock-service").tree.path, "dev.env")) && !/server\.mjs \d+/.test(execFileSync("ps", ["-eo", "args"], { encoding: "utf8" })), m.joint ? "" : m.events.slice(-4).map((e) => e.text).join("；"));
+  check("改动的服务在本机一起启动，用完停掉，配置收回", m.joint?.ok && m.joint.services.length === 2 && !fs.existsSync(path.join(repo("stock-service").tree.path, "dev.env")) && !serving(out), m.joint ? "" : m.events.slice(-4).map((e) => e.text).join("；"));
   check("检查了只合并库存、订单还是旧版的情况", m.steps?.length === 1 && m.steps[0].ok && m.steps[0].merged[0] === "stock-service" && !fs.existsSync(path.join(path.dirname(path.dirname(repo("stock-service").tree.path)), "before")), JSON.stringify(m.steps));
   check("记录里没有配置里的密码", !JSON.stringify(m).includes("hunter22"));
   check("联合检查在并排的目录里通过", m.lastChecks?.every((c) => c.ok));
@@ -108,6 +117,17 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   await page.emulateMedia({ colorScheme: "dark" });
   await sleep(300);
   await shot("m6-dark");
+
+  // Only looking: no question about a base, no branch, and it ends as done.
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByRole("button", { name: "和总管说" }).click();
+  await sleep(400);
+  await say("帮我看看谁在调用这个接口，不改代码");
+  await until(() => mission(1)?.status === "finished", "只读的任务单完成");
+  const look = mission(1);
+  check("几个仓库只看不改时，不用选基线，不建分支，结束为完成", look.repos.every((r) => !r.branch) && look.repos.find((r) => r.name === "stock-service").baseBranch === "main" && [stock, order].every((r) => git(r.at, "branch", "--list", "feature/*", "steward/*") === "" && git(r.at, "worktree", "list").split("\n").length === 1), JSON.stringify(look.repos.map((r) => [r.name, r.baseBranch, r.branch])));
+  await sleep(1500);
+  await shot("m7-look");
   const bad = modelCalls().find((c) => String(c.reply).startsWith("script error"));
   check("模型脚本没有出错", !bad, bad?.reply);
 }
