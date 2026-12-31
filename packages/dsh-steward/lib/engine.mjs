@@ -31,7 +31,8 @@ export const DEFAULTS = {
   concurrency: 3, // per chat: a chat's agents share one pool in dsh
   maxAgents: 6, // all chats together: what this machine and the model quota carry
   maxRounds: 3,
-  taskTimeoutMinutes: 45,
+  taskTimeoutMinutes: 45, // longer than this is worth mentioning; what still makes progress goes on
+  stallMinutes: 15, // no sign of life for this long: stuck
   checkTimeoutMinutes: 10,
   tokenBudget: 0, // per mission; 0 is no limit
   autoArchiveDays: 14, // 0 is never
@@ -46,6 +47,9 @@ export const DEFAULTS = {
 };
 const MAX_FAULTS = 3;
 const MAX_RESUMES = 5;
+const MINUTE = 60_000;
+const PATIENCE = 4; // times taskTimeoutMinutes: then an agent is asked to hand over what it has
+const GRACE = 5; // minutes it gets for that
 const MAX_TURNS = 6; // of one agent: after that its history costs more than a fresh look
 const tail = (s, n = 4000) => (s.length > n ? `…${s.slice(-n)}` : s);
 const now = () => new Date().toISOString();
@@ -1236,8 +1240,8 @@ export class Engine {
   earlier(t, role, as) {
     if (!this.config.reuseSessions || !this.ports.resume) return null;
     const a = t.attempts.findLast((x) => x.role === role && x.childId);
-    if (!a || a.as !== as || !a.endedAt || ["超时", "超出长度", "拒绝", "被中断"].includes(a.outcome)) return null;
-    if (a.outcome === "出错" && t.faults > 1) return null; // its history may be what the model chokes on
+    if (!a || a.as !== as || !a.endedAt || ["超出长度", "拒绝", "被中断"].includes(a.outcome)) return null;
+    if (["出错", "超时"].includes(a.outcome) && t.faults > 1) return null; // its history may be what it chokes on
     return t.attempts.filter((x) => x.childId === a.childId).length < MAX_TURNS ? a : null;
   }
 
@@ -1275,16 +1279,16 @@ export class Engine {
     attempt.childId = run.childId;
     entry.childId = run.childId;
     t.attempts.push(attempt);
-    this.activity.set(run.childId, { mission: m.id, task: t.id, text: "", count: 0, at: Date.now() });
+    this.activity.set(run.childId, { mission: m.id, task: t.id, text: "", count: 0, at: Date.now(), alive: Date.now(), running: 0, waiting: 0 });
     this.save(m);
 
-    let timer;
+    let watch;
     const stopped = new Promise((resolve) => {
-      timer = setTimeout(() => resolve({ stopReason: "timeout" }), this.config.taskTimeoutMinutes * 60_000);
+      watch = this.watch(m, t, run.childId, (why) => resolve({ stopReason: "timeout", diagnostic: why }));
       signal.addEventListener("abort", () => resolve({ stopReason: "left" }), { once: true });
     });
     const r = await Promise.race([run.result.catch((e) => ({ stopReason: "error", diagnostic: String(e?.message ?? e) })), stopped]);
-    clearTimeout(timer);
+    clearInterval(watch);
     await run.dispose().catch(() => {});
     this.activity.delete(run.childId);
     entry.childId = null;
@@ -1303,6 +1307,8 @@ export class Engine {
     attempt.outcome = { timeout: "超时", error: "出错", aborted: "被中断", "max-tokens": "超出长度", refusal: "拒绝" }[r.stopReason] ?? r.stopReason;
     if (r.stopReason === "error") {
       await this.fault(m, t, signal, `模型或网络出错：${r.diagnostic || "没有说明"}`, t.next === "conflict" ? "conflict" : "resume");
+    } else if (r.stopReason === "timeout") {
+      await this.fault(m, t, signal, `${def.name}${r.diagnostic}，已经停下`, t.next === "conflict" ? "conflict" : "resume");
     } else if (r.stopReason === "aborted") {
       this.block(m, t, `${def.name}被人手动停止了`);
     } else if (r.stopReason === "refusal") {
@@ -1313,6 +1319,47 @@ export class Engine {
       this.again(m, t, t.next === "conflict" ? "conflict" : "resume", t.feedback, attempt.outcome);
     }
     return null;
+  }
+
+  /** A sign that an agent is at work: words from the model, or a tool (`running`) or a person (`waiting`) it waits for. */
+  alive(childId, change = {}) {
+    const a = this.activity.get(childId);
+    if (!a) return;
+    a.alive = Date.now();
+    for (const [k, n] of Object.entries(change)) a[k] = Math.max(0, a[k] + n);
+  }
+
+  /**
+   * Stops an agent that is stuck, not one that is slow. Work that goes on past the expected time is
+   * mentioned once; long after that the agent is asked for what it has, and only then stopped.
+   */
+  watch(m, t, childId, stop) {
+    let spent = 0, last = Date.now(), told = false, asked = null;
+    const tick = Math.min(15_000, (Math.min(this.config.stallMinutes, this.config.taskTimeoutMinutes) * MINUTE) / 4);
+    return setInterval(() => {
+      const a = this.activity.get(childId);
+      const at = Date.now();
+      const passed = at - last;
+      last = at;
+      if (!a) return;
+      if (a.waiting || passed > tick * 4) return void (a.alive = at); // a person's time, or the machine slept
+      spent += passed;
+      const { stallMinutes, taskTimeoutMinutes: expected } = this.config;
+      const quiet = a.running ? Math.max(expected, stallMinutes) : stallMinutes; // a build may say nothing for long
+      if (at - a.alive > quiet * MINUTE) return stop(`${quiet} 分钟没有动静`);
+      if (asked !== null) return void (spent - asked > GRACE * MINUTE && stop(`做了 ${Math.round(spent / MINUTE)} 分钟，提醒后仍没有交付`));
+      if (spent > expected * MINUTE && !told) {
+        told = true;
+        this.event(m, `已经做了 ${expected} 分钟，还在进行：${t.title}`, { task: t.id });
+        this.save(m);
+        this.notice(m, `任务“${t.title}”（${t.id}）这一轮已经做了 ${expected} 分钟，仍在正常进行${a.text ? `（最近：${a.text}）` : ""}，程序没有停它。告诉用户即可，不用处理；用户想先看现有的结论，就用 message 让它收尾。`);
+      }
+      if (spent > expected * PATIENCE * MINUTE) {
+        asked = spent;
+        this.event(m, `时间太长，请执行者先交付已有的结果：${t.title}`, { task: t.id, level: "warn" });
+        this.ports.steer(m, childId, `这一轮已经用了很长时间。请不要再展开新的内容，在 ${GRACE} 分钟内收尾，按规定的格式交付现在已有的结果，并写明哪些还没有做、没有看。没有核实的不要写成结论。`).catch((e) => this.log({ mission: m.id, task: t.id, wrapUp: String(e?.message ?? e) }));
+      }
+    }, tick);
   }
 
   countUsage(m, attempt) {

@@ -30,7 +30,7 @@ const WORKER_DENY = [
   ...["mission_start", "mission_status", "mission_update", "mission_deliver", "mission_search", "system_map", "laoshi"],
 ];
 const WRITE_TOOLS = ["write", "edit", "apply_patch"];
-const LIVE = ["concurrency", "maxAgents", "reuseSessions", "notes", "maxRounds", "taskTimeoutMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "baseline", "links", "configDir"];
+const LIVE = ["concurrency", "maxAgents", "reuseSessions", "notes", "maxRounds", "taskTimeoutMinutes", "stallMinutes", "checkTimeoutMinutes", "tokenBudget", "autoArchiveDays", "baseline", "links", "configDir"];
 
 /**
  * @param {any} ctx
@@ -289,6 +289,17 @@ export function apply(ctx, config = {}) {
 
   // ---- what a worker is doing right now
 
+  ctx.on("agent/assistant-stream", ({ agent }) => engine.alive(agent.id));
+  ctx.on("tools/execute", async (exec, next) => {
+    const id = exec.agent?.id;
+    if (!id || !engine.activity.has(id)) return next();
+    engine.alive(id, { running: 1 });
+    try {
+      return await next();
+    } finally {
+      engine.alive(id, { running: -1 });
+    }
+  });
   ctx.on("tools/result", (exec) => {
     const id = exec.agent?.id;
     if (id && engine.activity.has(id)) engine.noteActivity(id, describeCall(exec));
@@ -303,6 +314,7 @@ export function apply(ctx, config = {}) {
       if (!owner) return next();
       const item = { id: ++approvalSeq, text: [req.toolName, req.reason].filter(Boolean).join("：").slice(0, 400) };
       approvals.set(id, [...(approvals.get(id) ?? []), item]);
+      engine.alive(id, { waiting: 1 });
       engine.changed(owner.mission);
       try {
         return await next(); // the person answers, in dsh's own dialog
@@ -310,6 +322,7 @@ export function apply(ctx, config = {}) {
         const rest = approvals.get(id).filter((a) => a !== item);
         if (rest.length) approvals.set(id, rest);
         else approvals.delete(id);
+        engine.alive(id, { waiting: -1 });
         engine.changed(owner.mission);
       }
     },

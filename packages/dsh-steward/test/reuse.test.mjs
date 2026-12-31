@@ -35,7 +35,7 @@ test("an agent that cannot go on is replaced by a fresh one with the whole task"
   assert.match(seen.turns[1].prompt, /把这件事情完整地做好[\s\S]*grep good x/);
 });
 
-test("a session that ran out of time or room is not gone on with, and the setting turns it off", async () => {
+test("a session that ran out of room is not gone on with, and the setting turns it off", async () => {
   for (const [first, config] of [[{ stopReason: "max-tokens", text: "" }, {}], [null, { reuseSessions: false }]]) {
     const { engine, seen } = setup(({ cwd, n }) => (n === 1 && first ? first : (write(cwd, "x", n === 1 ? "bad" : "good"), done())), config, undefined, { goesOn: true });
     const m = await start(engine, repo(), [T("a", { checks: ["grep good x"] })]);
@@ -199,4 +199,52 @@ test("one round is picked out of a session that has several", () => {
   const t = buildTrace(events, { from: 10 });
   assert.deepEqual([t.model, t.start, t.steps.map((s) => s.text), t.summary.tokens, t.summary.cached], ["p/m", 20, ["二"], 4, 9]);
   assert.deepEqual(buildTrace(events, { to: 10 }).steps.map((s) => s.text), ["一"]);
+});
+
+const ms = (n) => n / 60_000;
+const nap = (n) => new Promise((r) => setTimeout(r, n));
+
+test("an agent that makes progress is not stopped for being slow; the steward hears of it once", async () => {
+  const { engine, seen } = setup(async ({ childId }) => {
+    for (let i = 0; i < 20; i++) await nap(20), engine.alive(childId);
+    return done("看完了");
+  }, { taskTimeoutMinutes: ms(150), stallMinutes: ms(200) });
+  const m = await start(engine, repo(), [T("look", { role: "researcher" })]);
+  await settled(engine, m, "finished");
+  assert.equal(seen.turns.length, 1);
+  assert.equal(seen.notices.join("\n").match(/仍在正常进行/g).length, 1);
+});
+
+test("one that shows no sign of life is stopped and goes on in its session, without using up a round", async () => {
+  const { engine, seen } = setup(({ n }) => (n === 1 ? new Promise(() => {}) : done("看完了")), { stallMinutes: ms(100) }, undefined, { goesOn: true });
+  const m = await start(engine, repo(), [T("look", { role: "researcher" })]);
+  await settled(engine, m, "finished");
+  assert.deepEqual([seen.turns.length, seen.resumed.length, m.tasks[0].round, m.tasks[0].attempts[0].outcome], [2, 1, 0, "超时"]);
+});
+
+test("waiting for the person's approval, or for a long command, is not being stuck", async () => {
+  for (const what of ["waiting", "running"]) {
+    const { engine, seen } = setup(async ({ childId }) => {
+      await nap(10);
+      engine.alive(childId, { [what]: 1 });
+      await nap(400);
+      engine.alive(childId, { [what]: -1 });
+      return done("看完了");
+    }, { stallMinutes: ms(100), taskTimeoutMinutes: what === "waiting" ? ms(100) : ms(5000) });
+    const m = await start(engine, repo(), [T("look", { role: "researcher" })]);
+    await settled(engine, m, "finished");
+    assert.equal(seen.turns.length, 1, what);
+  }
+});
+
+test("far beyond the expected time it is asked for what it has, and that counts", async () => {
+  const { engine, seen } = setup(async ({ childId }) => {
+    while (!seen.steered.length) await nap(10), engine.alive(childId);
+    return done("看了一半，支付模块还没有看");
+  }, { taskTimeoutMinutes: ms(80), stallMinutes: ms(1000) });
+  const m = await start(engine, repo(), [T("look", { role: "researcher" })]);
+  await settled(engine, m, "finished");
+  assert.equal(seen.steered.length, 1);
+  assert.match(seen.steered[0].text, /哪些还没有做/);
+  assert.match(m.tasks[0].summary, /还没有看/);
 });
