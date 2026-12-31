@@ -36,6 +36,7 @@ export const MULTI = {
   repos: [{ name: "order-service" }, { name: "stock-service", base: "release/3.10" }, { name: "mall-common", base: "main" }],
   contracts: [{ id: "stock-query", title: "库存查询增加仓库编号", provider: "stock-service", consumers: ["order-service"], detail: "GET /stock 增加可选参数 warehouse，如 /stock?id=1&warehouse=WH-01；不传时和以前一样返回合计。", compat: "compatible" }],
   services: ["stock-service", "order-service"],
+  step_checks: [`node --input-type=module -e "const t = await (await fetch(process.env.ORDER_SERVICE_URL)).text(); process.exit(t.includes('/stock?id=1') ? 0 : 1)"`],
   checks: ["grep -q warehouse stock-service/api.json && grep -q warehouse order-service/order.js", `node --input-type=module -e "const t = await (await fetch(process.env.ORDER_SERVICE_URL)).text(); console.log(t); process.exit(t.includes('warehouse=WH-01') ? 0 : 1)"`],
   tasks: [
     { id: "api", repo: "stock-service", title: "接口增加仓库编号", brief: "在 api.json 里增加可选参数 warehouse，不传时返回全部仓库的合计。", acceptance: ["api.json 有 warehouse"], checks: ["grep -q warehouse api.json"] },

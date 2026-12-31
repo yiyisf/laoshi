@@ -35,7 +35,7 @@ export function missionView(m, { activity, approvals }) {
     };
   });
   return {
-    contracts: m.contracts ?? [], interfaces: m.interfaces ?? null, joint: m.joint ?? null, unaffected: m.unaffected ?? [],
+    contracts: m.contracts ?? [], interfaces: m.interfaces ?? null, joint: m.joint ?? null, steps: m.steps ?? [], unaffected: m.unaffected ?? [],
     repos: repos ?? null, workBranch: m.workBranch ?? null, jointChecks: m.repos ? m.checks.length : 0, lastChecked: m.lastChecked ?? null,
     id: m.id, title: m.title, goal: m.goal, sessionId: m.sessionId, callId: m.callId, status: m.status, kind: m.kind, problem: m.problem ?? null,
     directory: m.directory, project: m.project ?? path.basename(m.directory), priority: m.priority ?? "normal", after: m.after ?? null, archivedAt: m.archivedAt ?? null, overBudget: Boolean(m.overBudget), deliveredCommit: m.deliveredCommit ?? null,
@@ -77,6 +77,7 @@ export function missionText(view) {
     for (const c of r.baseline) lines.push(`  \`${c.command}\` ${c.cannot ? "在这台机器上不能运行" : "在改动之前就没通过"}`);
   }
   if (view.joint) lines.push(`联合检查时在本机启动了 ${view.joint.services.map((s) => `${s.repo}@${s.commit.slice(0, 8)}`).join("、")}，${view.joint.ok ? "检查通过" : "检查没有通过"}。`);
+  for (const x of view.steps) lines.push(`只合并了 ${x.merged.join("、")} 时：${x.ok ? "原来的用法正常" : x.ok === false ? `原来的用法不能用，\`${x.command}\`\n${x.tail}` : `没有检查成，${x.why}`}`);
   if (view.lastChecked?.error) lines.push(`最近一次核对是否合并时出错：${view.lastChecked.error}`);
   if (view.status === "ready" && view.repos) lines.push("还没有交付。");
   else if (view.status === "ready") lines.push(`改动在分支 ${view.branch}，共 ${view.stat.files} 个文件，+${view.stat.add} -${view.stat.del}，还没有合并。`);
@@ -93,7 +94,7 @@ export function missionText(view) {
 /** What delivering would do, in order; for the person to approve. */
 export function deliveryPlan(m) {
   const out = m.order.map((n) => m.repos.find((r) => r.name === n)).filter((r) => r.stat?.files);
-  return out.map((r, i) => `${i + 1}. ${r.name}：${r.deliver === "push" ? `推送分支 ${r.branch}，之后在代码平台上合并到 ${r.baseBranch}` : `合并到本地的 ${r.baseBranch}，不推送`}（${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}）`).join("\n") + (m.interfaces?.repos.some((r) => r.breaks.length) || m.interfaces?.calls.length ? "\n注意：有不兼容的接口改动，请先看任务页里的“接口和改动前比较”。" : "");
+  return out.map((r, i) => `${i + 1}. ${r.name}：${r.deliver === "push" ? `推送分支 ${r.branch}，之后在代码平台上合并到 ${r.baseBranch}` : `合并到本地的 ${r.baseBranch}，不推送`}（${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}）`).join("\n") + (m.interfaces?.repos.some((r) => r.breaks.length) || m.interfaces?.calls.length ? "\n注意：有不兼容的接口改动，请先看任务页里的“接口和改动前比较”。" : "") + (m.steps ?? []).filter((x) => x.ok === false).map((x) => `\n注意：只合并了 ${x.merged.join("、")}、还没合并 ${x.waiting.join("、")} 时，原来的用法不能用，需要一起上线。`).join("");
 }
 
 /** The map as the steward reads it: who needs whom, and where work in each repository can start. */

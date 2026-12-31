@@ -75,6 +75,7 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   check("改过的公共包提供给使用方，不写进个人仓库", use.lastChecks.some((c) => c.ok && /maven\.repo\.local/.test(c.command)) && /MAVEN_OPTS/.test(told) && !fs.existsSync(path.join(out, "personal")) && m.shared.length === 1);
   check("启动服务前请用户同意，写明用到的本机配置", asked);
   check("改动的服务在本机一起启动，用完停掉，配置收回", m.joint?.ok && m.joint.services.length === 2 && !fs.existsSync(path.join(repo("stock-service").tree.path, "dev.env")) && !/server\.mjs \d+/.test(execFileSync("ps", ["-eo", "args"], { encoding: "utf8" })), m.joint ? "" : m.events.slice(-4).map((e) => e.text).join("；"));
+  check("检查了只合并库存、订单还是旧版的情况", m.steps?.length === 1 && m.steps[0].ok && m.steps[0].merged[0] === "stock-service" && !fs.existsSync(path.join(path.dirname(path.dirname(repo("stock-service").tree.path)), "before")), JSON.stringify(m.steps));
   check("记录里没有配置里的密码", !JSON.stringify(m).includes("hunter22"));
   check("联合检查在并排的目录里通过", m.lastChecks?.every((c) => c.ok));
   check("交付之前仓库和远程都没有变化", [common, stock, order].every((r) => git(r.at, "status", "--porcelain") === "" && git(r.remote, "branch", "--list", "feature/*") === ""));
