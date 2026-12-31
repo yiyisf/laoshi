@@ -98,6 +98,10 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
   const by = (id) => m.tasks.find((t) => t.id === id);
   check("检查失败的任务被退回重做", by("format").attempts.some((a) => a.kind === "rework"), by("format").attempts.map((a) => `${a.role}/${a.kind}:${a.outcome}`).join(" "));
   check("评审发现问题的任务被退回重做，再次评审通过", by("store").attempts.some((a) => a.role === "reviewer" && a.outcome === "不通过") && by("store").verdict.pass, by("store").attempts.map((a) => `${a.role}/${a.kind}:${a.outcome}`).join(" "));
+  const sessions = (id, role) => by(id).attempts.filter((a) => a.role === role && a.outcome !== "dsh 重启，中断").map((a) => a.childId);
+  check("返工和再次评审接着原来的会话做", [sessions("store", "builder"), sessions("store", "reviewer"), sessions("format", "builder")].every((s) => s.length > 1 && s.at(-1) === s.at(-2)) && modelCalls().some((c) => c.again), JSON.stringify([sessions("store", "builder"), sessions("store", "reviewer")].map((s) => s.map((x) => x?.slice(0, 4)))));
+  check("原会话接着做完时，不会另外唤醒总管", !modelCalls().some((c) => c.who === "steward" && c.settled));
+  check("前面任务查清的情况交给了后面的执行者", modelCalls().some((c) => c.who === "worker" && /已经查清的情况[\s\S]*只有 title 一个字段/.test(c.prompt ?? "")));
   check("总检查在合并后的结果上通过", m.lastChecks?.every((c) => c.ok), JSON.stringify(m.lastChecks?.map((c) => [c.command, c.code])));
   check("记录了每个执行者的用量", m.tasks.every((t) => t.attempts.filter((a) => a.childId && a.outcome !== "dsh 重启，中断").every((a) => a.tokens > 0)));
   check("合并之前用户的分支没有变化", git("log", "--oneline").split("\n").length === 1 && git("status", "--porcelain") === "", git("status", "--porcelain"));
@@ -105,6 +109,7 @@ export async function run({ page, shot, until, sleep, check, mission, modelCalls
 
   await page.getByRole("button", { name: "和总管说" }).click();
   await until(async () => (await text()).includes("要合并到 main 吗"), "总管汇报");
+  check("对话里没有空白的轮次", !/已完成，用时[^\n]*\n\s*已完成，用时/.test(await text()));
   await sleep(500);
   await shot("5-report");
 

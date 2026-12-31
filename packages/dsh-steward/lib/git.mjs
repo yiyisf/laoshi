@@ -99,6 +99,24 @@ export function createGit({ noHooksDir }) {
       return { path: dir, gitDir: path.resolve(dir, (await exec(dir, ["rev-parse", "--absolute-git-dir"])).out.trim()) };
     },
 
+    /** Give a worktree that is on no branch one of its own, from where it stands. */
+    async startBranch(tree, branch) {
+      await git(tree, "checkout", "-q", "-b", branch);
+    },
+
+    /** What a commit holds at these paths: path → { id, type }. Paths it does not have are left out. */
+    async objects(repo, commit, paths) {
+      const found = new Map();
+      for (let i = 0; i < paths.length; i += 100) {
+        const r = await raw(repo, ["ls-tree", "-z", commit, "--", ...paths.slice(i, i + 100)]);
+        for (const l of r.code === 0 ? r.out.split("\0").filter(Boolean) : []) {
+          const [, type, id, file] = /^\d+ (\w+) (\w+)\t([\s\S]*)$/.exec(l) ?? [];
+          if (file) found.set(file, { id, type });
+        }
+      }
+      return found;
+    },
+
     async removeWorktree(repo, tree, links = []) {
       // Links first, by themselves: nothing may walk through them into the person's checkout.
       for (const link of links) {

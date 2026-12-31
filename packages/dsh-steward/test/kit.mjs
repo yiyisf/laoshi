@@ -43,12 +43,11 @@ export function repo(files = { "a.txt": "a\n" }) {
 }
 
 /** `work(turn)` plays every agent; it returns the last message, or a full result object. */
-export function setup(work, config = {}, home = path.join(root, `home${++seq}`)) {
+export function setup(work, config = {}, home = path.join(root, `home${++seq}`), { goesOn = false } = {}) {
   fs.mkdirSync(home, { recursive: true });
-  const seen = { turns: [], notices: [], steered: [], active: 0, peak: 0 };
+  const seen = { turns: [], notices: [], steered: [], resumed: [], active: 0, peak: 0 };
   const ports = {
-    async spawn({ mission, task, role, prompt, cwd, label }) {
-      const childId = `child${++seq}`;
+    async spawn({ mission, task, role, prompt, cwd, label, childId = `child${++seq}` }) {
       const turn = { childId, mission, task: task.id, role: role.name, prompt, cwd, label, n: seen.turns.filter((t) => t.task === task.id && t.role === role.name).length + 1 };
       seen.turns.push(turn);
       seen.peak = Math.max(seen.peak, ++seen.active);
@@ -57,6 +56,7 @@ export function setup(work, config = {}, home = path.join(root, `home${++seq}`))
       const result = Promise.race([Promise.resolve().then(() => work(turn)).then((r) => (typeof r === "string" ? { stopReason: "completed", text: r } : r)), stopped]).finally(() => seen.active--);
       return { childId, result, dispose: async () => stop() };
     },
+    ...(goesOn ? { resume: (turn) => (typeof goesOn === "function" && goesOn(turn), seen.resumed.push(turn.childId), ports.spawn({ ...turn, cwd: turn.task.tree.path })) } : {}),
     /** As dsh does it: until the command ends, or the signal stops it and what it started. */
     run: ({ command, cwd, env, signal }) => new Promise((resolve) => {
       const child = spawn(command, { cwd, shell, detached: process.platform !== "win32", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
@@ -72,7 +72,7 @@ export function setup(work, config = {}, home = path.join(root, `home${++seq}`))
     }),
     steer: async (_m, childId, text) => void seen.steered.push({ childId, text }),
     notify: async (_s, text) => void seen.notices.push(text),
-    usage: async () => 100,
+    usage: async () => ({ fresh: 100, cached: 0 }),
   };
   const engine = new Engine({ store: createStore(home), git: createGit({ noHooksDir: path.join(home, "no-hooks") }), ports, roles: resolveRoles(), config: { faultDelayMs: 5, capacityDelayMs: 5, noticeDelayMs: 5, ...config } });
   return { engine, seen, home, ports };

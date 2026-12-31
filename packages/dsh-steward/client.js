@@ -124,6 +124,8 @@ window.__ModuleLoader__.load({
       return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
     };
     const amount = (n) => (n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)} 万` : String(n));
+    /** What was paid in full; input the provider had cached is said apart, it costs far less. */
+    const used = (x) => `${amount(x.tokens)} token${x.cached > 0 ? `（另有 ${amount(x.cached)} 命中缓存）` : ""}`;
     const clock = (iso) => new Date(iso).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
     const isOpen = (m) => ["queued", "running", "paused", "attention", "ready", "delivering", "merging"].includes(m.status);
     const ago = (iso) => {
@@ -286,7 +288,7 @@ window.__ModuleLoader__.load({
       const shown = steps.map((x, i) => ({ ...x, i })).filter(wanted[only]);
       const tabs = [["all", "全部", steps.length], ["bad", "出错", s.failed], ["edit", "命令和修改", steps.filter(wanted.edit).length], ["slow", "最慢", steps.filter(wanted.slow).length]];
       return h("div", { className: "stw-replay" },
-        h("div", { className: "stw-facts" }, [`${s.calls} 次操作`, s.failed > 0 && `${s.failed} 次出错`, `模型 ${secs(s.modelMs)}`, `工具 ${secs(s.toolMs)}`, s.tokens > 0 && `${amount(s.tokens)} token`, trace.model].filter(Boolean).map((x) => h("span", { key: x }, x))),
+        h("div", { className: "stw-facts" }, [`${s.calls} 次操作`, s.failed > 0 && `${s.failed} 次出错`, `模型 ${secs(s.modelMs)}`, `工具 ${secs(s.toolMs)}`, s.tokens > 0 && used(s), trace.model].filter(Boolean).map((x) => h("span", { key: x }, x))),
         h("div", { className: "stw-seg", role: "group", "aria-label": "筛选" }, tabs.map(([k, name, n]) => h("button", { key: k, type: "button", "aria-pressed": only === k, disabled: !n, onClick: () => setOnly(k) }, name, h("small", null, n)))),
         h("ol", null, shown.map((x) =>
           h("li", { key: x.i, className: `stw-k-${x.kind}${x.ok === false ? " stw-bad" : ""}` },
@@ -328,12 +330,12 @@ window.__ModuleLoader__.load({
         h("header", null, h(Mark, { status: t.status, size: 18 }), h("h3", null, t.title), h(Close, { onClick: onClose })),
         t.approvals.map((a) => h("div", { key: a.id, className: "stw-note stw-warn" }, h("b", null, "等你批准"), h("p", null, a.text), h(Btn, { onClick: () => nav.agent(m, t.childId) }, "去处理"))),
         t.problem && h("div", { className: "stw-note stw-bad" }, h("b", null, t.problem.asks ? "需要一个决定" : "卡住的原因"), h("p", null, t.problem.text), h(Answer, { m, t })),
-        t.status === "done" && t.summary && section("结果", h("p", null, t.summary)),
+        t.status === "done" && t.summary && section(t.unchanged ? "没有需要改的，依据是" : "结果", h("p", null, t.summary)),
         section("过程（点开看每一步做了什么）", h("ol", { className: "stw-runs" }, t.attempts.length ? t.attempts.map((a, i) =>
           h("li", { key: i, className: a.endedAt ? (a.outcome === "不通过" ? "stw-bad" : "") : "stw-now" },
             h("button", { type: "button", onClick: () => onStep(i) },
               h("b", null, stepName(a, names)), h("span", { className: "stw-out" }, a.outcome ?? "进行中"),
-              h("small", null, `${clock(a.startedAt)} · ${span(a.startedAt, a.endedAt ? Date.parse(a.endedAt) : now)}${a.tokens ? ` · ${amount(a.tokens)} token` : ""}`)),
+              h("small", null, `${clock(a.startedAt)} · ${span(a.startedAt, a.endedAt ? Date.parse(a.endedAt) : now)}${a.tokens ? ` · ${used(a)}` : ""}`)),
             a.childId && h("button", { type: "button", className: "stw-icon", onClick: () => nav.agent(m, a.childId), title: "打开会话", "aria-label": `打开会话：${stepName(a, names)}` }, h(Svg, { size: 14 }, h("path", { d: "M6 3.5H3.5v9h9V10M9 3.5h3.5V7M12.5 3.5L7.5 8.5" }))))) : h("li", { className: "stw-none" }, "还没有开始"))),
         t.hasDiff && h(Btn, { onClick: onDiff }, `查看改动${t.stat ? `  +${t.stat.add} −${t.stat.del}` : ""}`),
         t.verdict && section("评审", h("p", null, h(Badge, { status: t.verdict.pass ? "done" : "blocked" }, t.verdict.pass ? "通过" : "不通过"), " ", t.verdict.summary), t.verdict.findings.length > 0 && h("ul", null, t.verdict.findings.map((f, i) => h("li", { key: i }, f.where && h("code", null, f.where), " ", f.what, f.severity === "minor" && h("small", null, "（建议）"))))),
@@ -395,7 +397,7 @@ window.__ModuleLoader__.load({
         m.joint && h("details", { className: "stw-fold" }, h("summary", null, `联合检查时在本机启动了 ${m.joint.services.length} 个服务${m.joint.ok ? "" : "，检查没有通过"}`), h("ul", null, m.joint.services.map((s) => h("li", { key: s.repo }, `${s.repo}：${s.service}，提交 ${s.commit.slice(0, 8)}${s.config.length ? `，用了本机的 ${s.config.join("、")}` : ""}`)), h("li", null, "没有启动的依赖，用的是开发环境里原来的版本"), m.joint.muted.length > 0 && h("li", null, `本机没有消费的消息：${m.joint.muted.join("、")}`))),
         m.steps.length > 0 && h("details", { className: "stw-fold", open: m.steps.some((x) => !x.ok) }, h("summary", null, "合并到一半时，新旧版本能不能一起用"), h("ul", null, m.steps.map((x, i) => h("li", { key: i, className: "stw-row" }, h(Mark, { status: x.ok ? "done" : x.ok === false ? "blocked" : "waiting", size: 14 }), h("span", null, `${x.merged.join("、")} 已合并，${x.waiting.join("、")} 还没有：${x.ok ? "原来的用法正常" : x.ok === false ? `原来的用法不能用（${x.command}），需要改成兼容或一起上线` : x.ok === null ? `没有检查成，${x.why}` : "正在检查"}`))))),
         m.contracts.length > 0 && h("details", { className: "stw-fold" }, h("summary", null, `仓库之间的约定（${m.contracts.length} 条，已确认）`), m.contracts.map((c) => h("section", { key: c.id }, h("b", null, c.title), h("small", null, ` ${c.provider} → ${c.consumers.join("、")} · ${{ compatible: "兼容", breaking: "不兼容", unknown: "不能确定是否兼容" }[c.compat]}`), h("pre", { className: "stw-pre" }, `${c.detail}${c.transition ? `\n过渡办法：${c.transition}` : ""}`)))),
-        h("p", { className: "stw-row" }, h("span", null, "工作分支 ", h("code", null, m.workBranch)), h("span", { className: "stw-gap" }),
+        h("p", { className: "stw-row" }, h("span", null, ...(m.repos.some((r) => r.branched) ? ["工作分支 ", h("code", null, m.workBranch)] : ["只是查看，没有建分支"])), h("span", { className: "stw-gap" }),
           m.status === "merging" && h("small", null, m.lastChecked ? `${m.lastChecked.error ? `核对出错：${m.lastChecked.error.slice(0, 200)}` : `${ago(m.lastChecked.at)}核对过`}` : "每 5 分钟核对一次"),
           m.status === "merging" && h(Btn, { disabled: busy, onClick: () => run(() => act("merged", m.id)) }, busy ? "正在核对…" : "现在核对")),
         h(Oops, { text: error }));
@@ -444,7 +446,7 @@ window.__ModuleLoader__.load({
         m.project,
         `${m.done}/${m.total} 项完成`,
         m.status !== "queued" && `用时 ${span(m.createdAt, m.endedAt ? Date.parse(m.endedAt) : now)}`,
-        m.tokens > 0 && `${amount(m.tokens)} token`,
+        m.tokens > 0 && used(m),
         m.stat && `${m.stat.files} 个文件 +${m.stat.add} −${m.stat.del}`,
         m.kind === "plain" && m.status !== "queued" && "非 git 目录，直接改动",
       ].filter(Boolean);

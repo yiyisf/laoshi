@@ -2,7 +2,7 @@
 // signed in to dsh; the steward hears of it with its next message (engine.note).
 import { deliveryPlan, overlaps, missionStub, missionView } from "./view.mjs";
 import { recap, search } from "./recap.mjs";
-import { tokensOf } from "./engine.mjs";
+import { cachedOf, tokensOf } from "./engine.mjs";
 
 export const PREFIX = "/steward/api";
 const PRIORITY = { high: "高", normal: "普通", low: "低" };
@@ -82,12 +82,12 @@ export function createApi({ engine, store, settings, laoshi, ports, approvals, t
     diff: async (q) => (await engine.diff(find(q.mission).id, q.task || undefined, q.repo || undefined)) ?? { text: "", truncated: false },
     recap: (q) => {
       const m = find(q.mission);
-      return { text: recap(m, { names: names(), tokens: tokensOf(m) }) };
+      return { text: recap(m, { names: names(), tokens: tokensOf(m), cached: cachedOf(m) }) };
     },
     step: async (q) => {
-      const { a } = attemptOf(q);
+      const { t, a } = attemptOf(q);
       if (!a.childId) return { checks: a.checks ?? [], commit: a.commit ?? null };
-      return { trace: await trace(find(q.mission).sessionId, a.childId), verdict: a.verdict ?? null };
+      return { trace: await trace(find(q.mission).sessionId, t, a), verdict: a.verdict ?? null };
     },
     settings: async () => ({ ...settings.describe(), models: await models(), health: await health() }),
     export: () => settings.export(),

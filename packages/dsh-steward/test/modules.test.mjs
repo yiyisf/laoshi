@@ -79,7 +79,7 @@ test("replay: calls with time, result and failure; what dsh adds by itself is le
     { type: "tool/call", time: 3030, data: { callId: "2", name: "read", arguments: "not json" } },
   ]);
   assert.deepEqual(t.steps.map((s) => [s.kind, s.ms, s.ok]), [["told", 0, undefined], ["think", 1000, undefined], ["run", 2000, false], ["read", null, null]]);
-  assert.deepEqual(t.summary, { calls: 2, failed: 1, modelMs: 1000, toolMs: 2000, tokens: 7 });
+  assert.deepEqual(t.summary, { calls: 2, failed: 1, modelMs: 1000, toolMs: 2000, tokens: 7, cached: 0 });
   assert.match(traceText(t), /退出码 2[\s\S]*npm test[\s\S]*1 failing/);
 });
 

@@ -1,6 +1,6 @@
 // What the page and the steward see of a mission. The page gets this as JSON; the steward as text.
 import path from "node:path";
-import { DELIVERY, MISSION_STATUS, PHASE, STATUS, tokensOf } from "./engine.mjs";
+import { cachedOf, DELIVERY, MISSION_STATUS, PHASE, STATUS, tokensOf } from "./engine.mjs";
 
 const tokens = (t) => t.attempts.reduce((n, a) => n + (a.tokens ?? 0), 0);
 
@@ -19,8 +19,8 @@ export function missionView(m, { activity, approvals }) {
       status: t.status, phase: t.phase, round: t.round, summary: t.summary, problem: t.problem && { text: t.problem.text, asks: t.problem.asks },
       waitingFor: waitingFor(m, t), childId, activity: act ? { text: act.text, count: act.count } : null,
       approvals: childId ? (approvals.get(childId) ?? []) : [],
-      attempts: t.attempts.map(({ role, kind, round, startedAt, endedAt, childId: id, outcome, tokens: used }) => ({ role, kind, round, startedAt, endedAt, childId: id, outcome, tokens: used })),
-      hasDiff: Boolean(t.commit || t.tree),
+      attempts: t.attempts.map(({ role, kind, round, startedAt, endedAt, childId: id, outcome, tokens: used, cached }) => ({ role, kind, round, startedAt, endedAt, childId: id, outcome, tokens: used, cached })),
+      hasDiff: Boolean(t.writes && !t.unchanged && (t.commit || t.tree)), unchanged: Boolean(t.unchanged),
       checks: (t.lastChecks ?? []).map(({ command, ok, code, timedOut, ms, tail }) => ({ command, ok, code, timedOut, ms, tail: ok ? "" : tail })),
       verdict: t.verdict ?? null, stat: t.stat ?? null, tokens: tokens(t), startedAt: t.startedAt ?? null, endedAt: t.endedAt ?? null,
     };
@@ -29,7 +29,7 @@ export function missionView(m, { activity, approvals }) {
   const repos = order?.map((name) => {
     const r = m.repos.find((x) => x.name === name);
     return {
-      name, role: r.role ?? "", base: r.baseBranch, baseCommit: r.baseCommit ?? null, deliver: r.deliver || null, remote: r.remote ?? null, notes: r.notes ?? [], dirty: r.dirtyAtStart ?? 0, stat: r.stat ?? null, delivery: r.delivery ?? null,
+      name, branched: m.tasks.some((t) => t.writes), role: r.role ?? "", base: r.baseBranch, baseCommit: r.baseCommit ?? null, deliver: r.deliver || null, remote: r.remote ?? null, notes: r.notes ?? [], dirty: r.dirtyAtStart ?? 0, stat: r.stat ?? null, delivery: r.delivery ?? null,
       checks: (r.lastChecks ?? []).map(({ command, ok, before, tail }) => ({ command, ok, before: Boolean(before), tail: ok ? "" : tail })), configured: r.checks.length,
       baseline: (r.baseline ?? []).filter((c) => c.cannot || (!c.ok && r.standing?.includes(c.command))).map(({ command, cannot }) => ({ command, cannot })),
     };
@@ -42,14 +42,14 @@ export function missionView(m, { activity, approvals }) {
     hasDiff: Boolean(m.kind === "git" && (m.deliveredCommit || m.stat?.files)), branch: m.branch ?? null, baseBranch: m.baseBranch ?? null, stat: m.stat ?? null, createdAt: m.createdAt, endedAt: m.endedAt ?? null,
     checks: (m.lastChecks ?? []).map(({ command, ok, tail }) => ({ command, ok, tail: ok ? "" : tail })),
     done: tasks.filter((t) => t.status === "done").length, total: tasks.filter((t) => t.status !== "cancelled").length,
-    tokens: tokensOf(m), tasks, events: m.events.slice(-60),
+    tokens: tokensOf(m), cached: cachedOf(m), tasks, events: m.events.slice(-60),
   };
 }
 
 /** Enough of an archived mission for a list row, or for the card in the chat it came from. */
 export const missionStub = (m) => ({
   id: m.id, callId: m.callId, sessionId: m.sessionId, title: m.title, goal: m.goal, status: m.status, project: m.project ?? path.basename(m.directory), archivedAt: m.archivedAt ?? null, createdAt: m.createdAt, endedAt: m.deliveredAt ?? m.endedAt ?? null,
-  done: m.tasks.filter((t) => t.status === "done").length, total: m.tasks.filter((t) => t.status !== "cancelled").length, stat: m.stat ?? null, tokens: tokensOf(m),
+  done: m.tasks.filter((t) => t.status === "done").length, total: m.tasks.filter((t) => t.status !== "cancelled").length, stat: m.stat ?? null, tokens: tokensOf(m), cached: cachedOf(m),
 });
 
 /** Files that two unmerged missions of one repository both changed: whichever is merged second has work to do. */
@@ -73,7 +73,7 @@ export function missionText(view) {
   if (view.overBudget) lines.push("用量超过上限，等用户决定是否继续。");
   if (view.problem) lines.push(`问题：${view.problem}`);
   for (const r of view.repos ?? []) {
-    lines.push(`- 仓库 ${r.name}：${r.base} → ${view.workBranch}${r.stat ? `，${r.stat.files ? `${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}` : "没有改动"}` : ""}${r.delivery ? `，${DELIVERY[r.delivery.state]}${r.delivery.state === "pushed" && r.delivery.url ? `（${r.delivery.url}）` : ""}` : ""}`);
+    lines.push(`- 仓库 ${r.name}：${r.branched ? `${r.base} → ${view.workBranch}` : `只读，${r.base ?? "现在检出的提交"}`}${r.stat ? `，${r.stat.files ? `${r.stat.files} 个文件，+${r.stat.add} -${r.stat.del}` : "没有改动"}` : ""}${r.delivery ? `，${DELIVERY[r.delivery.state]}${r.delivery.state === "pushed" && r.delivery.url ? `（${r.delivery.url}）` : ""}` : ""}`);
     for (const c of r.baseline) lines.push(`  \`${c.command}\` ${c.cannot ? "在这台机器上不能运行" : "在改动之前就没通过"}`);
   }
   if (view.joint) lines.push(`联合检查时在本机启动了 ${view.joint.services.map((s) => `${s.repo}@${s.commit.slice(0, 8)}`).join("、")}，${view.joint.ok ? "检查通过" : "检查没有通过"}。`);
@@ -82,7 +82,7 @@ export function missionText(view) {
   if (view.status === "ready" && view.repos) lines.push("还没有交付。");
   else if (view.status === "ready") lines.push(`改动在分支 ${view.branch}，共 ${view.stat.files} 个文件，+${view.stat.add} -${view.stat.del}，还没有合并。`);
   for (const t of view.tasks) {
-    const state = t.status === "running" ? `${STATUS.running}，${PHASE[t.phase]}${t.round ? `，第 ${t.round + 1} 轮` : ""}` : t.waitingFor.length ? `等待 ${t.waitingFor.join("、")}` : STATUS[t.status];
+    const state = t.status === "running" ? `${STATUS.running}，${PHASE[t.phase]}${t.round ? `，第 ${t.round + 1} 轮` : ""}` : t.waitingFor.length ? `等待 ${t.waitingFor.join("、")}` : t.unchanged && t.status === "done" ? "完成，没有需要改的" : STATUS[t.status];
     lines.push(`- ${t.id}｜${t.repo ? `${t.repo}｜` : ""}${t.title}｜${state}${t.approvals.length ? "｜有操作在等用户批准" : ""}`);
     if (t.problem) lines.push(`  ${t.problem.asks ? "需要决定" : "原因"}：${t.problem.text.slice(0, 600)}`);
     else if (t.status === "done" && t.summary) lines.push(`  ${t.summary.slice(0, 300)}`);
