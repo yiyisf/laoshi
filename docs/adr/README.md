@@ -16,3 +16,4 @@
 | [0010 总管先随 laoshi 分发，作为独立的包](0010-steward-ships-with-laoshi.md) | 已采纳（以后单独发布） |
 | [0011 阶段登记：由引擎把流程各阶段登记到公司平台](0011-stage-records.md) | 已采纳 |
 | [0012 精简步骤，并由引擎核对结果](0012-streamline-and-check.md) | 已采纳 |
+| [0013 总管和 laoshi 的分工：不重复建设](0013-steward-laoshi-boundary.md) | 已采纳（部分配合还没有做） |
