@@ -129,7 +129,7 @@ export class Engine {
   // ---- what the steward asks for
 
   /** `after` names a mission that must be merged (or finished) first; until then this one is queued. */
-  async start({ sessionId, callId, title, goal, directory, tasks, checks, project, priority, after, repos, branch, contracts, specs, unaffected, services, accepted }) {
+  async start({ sessionId, callId, title, goal, directory, tasks, checks, project, priority, after, repos, branch, contracts, specs, unaffected, services, stepChecks, accepted }) {
     const planned = normalizeTasks(tasks, { roles: this.roles, repos: repos?.map((r) => r.name) });
     if (typeof goal !== "string" || goal.trim().length < 5) throw new PlanError(["goal 要写清这件事做成什么样"]);
     if (after) this.mission(after);
@@ -154,7 +154,7 @@ export class Engine {
       createdAt: now(),
     };
     if (repos) Object.assign(m, { workBranch: branch || `feature/${m.id}`, repos, checks: [...new Set((checks ?? []).map((c) => String(c).trim()).filter(Boolean))], taskChecks: [], standing: [] });
-    if (repos) Object.assign(m, { contracts: normalizeContracts(contracts, repos.map((r) => r.name)), unaffected: unaffected ?? [], services: services ?? [], accepted: accepted ?? [], ...(specs && !repos.some((r) => r.name === specs.name) ? { specs: { ...specs, role: "项目资料库，只读" } } : {}) });
+    if (repos) Object.assign(m, { contracts: normalizeContracts(contracts, repos.map((r) => r.name)), unaffected: unaffected ?? [], services: services ?? [], stepChecks: [...new Set((stepChecks ?? []).map((c) => String(c).trim()).filter(Boolean))], accepted: accepted ?? [], ...(specs && !repos.some((r) => r.name === specs.name) ? { specs: { ...specs, role: "项目资料库，只读" } } : {}) });
     m.tasks = planned.map((t) => this.newTask(t, m));
     if (after && !this.cleared(after)) {
       m.after = after;
@@ -713,7 +713,10 @@ export class Engine {
       await this.git.discard(r.tree, this.config.links);
       if (failed) return { ...failed, repo: r.name };
     }
-    const run = (extra) => this.runChecks(m, m.checks, this.treeDir(m, "main"), signal, (x) => (m.lastChecks = x), null, extra);
+    // What worked before has to work at the end as well, not only halfway.
+    const run = (extra) => this.runChecks(m, extra ? [...m.checks, ...(m.stepChecks ?? [])] : m.checks, this.treeDir(m, "main"), signal, (x) => (m.lastChecks = x), null, extra);
+    delete m.joint;
+    delete m.steps;
     const failed = m.services?.length && m.checks.length ? await this.together(m, signal, run) : await run();
     for (const r of m.repos) await this.git.discard(r.tree, this.config.links);
     return failed;
@@ -1216,11 +1219,11 @@ export class Engine {
   }
 
   /** Runs commands in order; resolves to the first failure, or null. */
-  async runChecks(m, commands, cwd, signal, keep, h = null, { env: given, secrets = [] } = {}) {
+  async runChecks(m, commands, cwd, signal, keep, h = null, { env: given, secrets = [], lend = true } = {}) {
     const results = [];
     const trial = commands.length && this.trials.get(m.id)?.done;
     if (trial) await Promise.race([trial, new Promise((r) => signal.addEventListener("abort", r, { once: true }))]);
-    const lent = commands.length ? await this.lend(m, h?.name, cwd, signal) : null;
+    const lent = lend && commands.length ? await this.lend(m, h?.name, cwd, signal) : null;
     const env = lent || given ? { ...lent, ...given } : null;
     for (const command of commands) {
       if (signal.aborted) throw new Leave();
@@ -1378,45 +1381,118 @@ export class Engine {
     return { missing, config, secrets, service: run.service || code.service || r.name, listeners: code.listeners, dangers: code.dangers.map((d) => `${r.name}：${d}`) };
   }
 
-  /** Starts the changed services one after the other, runs `checks` against them, and stops them whatever happens. */
+  /** The closing checks with the changed services running, then the states in between, as repositories get merged. */
   async together(m, signal, checks) {
     // One change at a time: several sets of services are more than a development machine carries.
     return this.locked("services", async () => {
       if (signal.aborted) throw new Leave();
-      const repos = (m.order ?? m.services).map((n) => m.repos.find((r) => r.name === n)).filter((r) => m.services.includes(r.name));
-      delete m.joint;
-      const plans = new Map();
-      for (const r of repos) plans.set(r, { ...(await this.survey(r, r.at)), port: await freePort() });
-      const missing = [...plans.values()].flatMap((p) => p.missing);
-      if (missing.length) throw new Error(`服务没有启动，这台机器上还缺：\n- ${missing.join("\n- ")}\n补好以后用 recheck 重新检查`);
-      const fresh = [...plans.values()].flatMap((p) => p.dangers).filter((d) => !m.accepted.includes(d));
-      if (fresh.length) throw new Error(`服务没有启动，改动后的代码里有用户还没有同意的情况：\n- ${fresh.join("\n- ")}\n请告诉用户；用 recheck 时会请用户确认`);
-      const secrets = [...new Set([...plans.values()].flatMap((p) => p.secrets))].sort((a, b) => b.length - a.length);
-      const up = [];
-      try {
-        for (const r of repos) {
-          this.event(m, `启动 ${r.name}，用于联合检查`);
-          this.save(m);
-          const failed = await this.launchService(m, r, plans, up, signal, secrets);
-          if (failed) return failed;
-        }
-        const env = Object.fromEntries(up.map((u) => [addressName(u.r.name), u.url]));
-        const failed = await checks({ env, secrets });
-        const at = up.map((u) => [u, broke(u.log())]).find(([, x]) => x);
-        if (at) throw new Error(`${at[0].r.name} ${at[1]}，已经停掉。远程配置里可能写了相反的设置，请告诉用户核对`);
-        m.joint = { at: now(), ok: !failed, services: up.map((u) => ({ repo: u.r.name, service: plans.get(u.r).service, commit: u.r.at, config: u.r.run.config })), muted: up.flatMap((u) => plans.get(u.r).listeners.map((l) => `${l.topic}（${l.group}）`)) };
-        if (failed) for (const u of up) failed.tail = tail(`${failed.tail}\n\n--- ${u.r.name} 的日志末尾 ---\n${tail(mask(u.log(), secrets), 1200)}`, 6000);
-        return failed;
-      } finally {
-        for (const u of up) u.stop.abort();
-        await Promise.all(up.map((u) => u.done));
-        for (const u of up) u.clean();
-      }
+      const repos = deliveryOrder(m.repos, m.tasks).map((n) => m.repos.find((r) => r.name === n)).filter((r) => m.services.includes(r.name));
+      const built = new Set();
+      const failed = await this.withServices(m, signal, repos, built, checks, (up, plans, bad) => {
+        m.joint = { at: now(), ok: !bad, services: up.map((u) => ({ repo: u.r.name, service: plans.get(u.r).service, commit: u.r.at, config: u.r.run.config })), muted: up.flatMap((u) => plans.get(u.r).listeners.map((l) => `${l.topic}（${l.group}）`)) };
+      });
+      if (!failed && m.stepChecks?.length) await this.halfway(m, signal, repos, built);
+      return failed;
     });
   }
 
+  /**
+   * While the repositories are merged one after the other, new and old versions run side by side. Each
+   * such state is started and tried with what worked before the change. What does not work is for the
+   * person to decide on, so it is reported and does not fail the work.
+   */
+  async halfway(m, signal, repos, built) {
+    const changed = repos.filter((r) => r.at !== r.baseCommit);
+    if (changed.length < 2) return;
+    const trees = [];
+    const old = new Map();
+    const place = async (r, dir) => {
+      const tree = await this.locked(`repo:${r.repo}`, async () => {
+        await this.git.removeWorktree(r.repo, { path: dir }, this.config.links); // left behind when dsh was killed
+        return this.git.addDetached(r.repo, dir, r.baseCommit);
+      });
+      trees.push([r, tree]);
+      this.link(r, tree);
+      return tree;
+    };
+    // The checks run where every repository lies in the version of that state.
+    const stage = (cast) => {
+      const dir = this.treeDir(m, "step");
+      fs.rmSync(dir, { recursive: true, force: true }); // holds links only, which are removed and not followed
+      fs.mkdirSync(dir, { recursive: true });
+      for (const r of [...m.repos.map((x) => cast.find((y) => y.name === x.name) ?? x), ...shelf(m)]) fs.symlinkSync(r.tree.path, path.join(dir, r.dir), "junction");
+      return dir;
+    };
+    const attempt = async (cast) => {
+      const cwd = stage(cast);
+      let results = [];
+      const failed = await this.withServices(m, signal, cast, built, (extra) => this.runChecks(m, m.stepChecks, cwd, signal, (x) => (results = x), null, { ...extra, lend: false }));
+      return failed ?? results.find((x) => !x.ok) ?? null;
+    };
+    m.steps = [];
+    try {
+      for (const r of changed) old.set(r, { ...r, old: true, at: r.baseCommit, tree: await place(r, path.join(this.treeDir(m, "before"), r.dir)) });
+      let before; // does it hold with nothing merged at all? Asked only when something fails.
+      for (let i = 1; i < changed.length; i++) {
+        const merged = changed.slice(0, i);
+        const step = { merged: merged.map((r) => r.name), waiting: changed.slice(i).map((r) => r.name), commits: Object.fromEntries(repos.map((r) => [r.name, merged.includes(r) || !old.has(r) ? r.at : r.baseCommit])) };
+        m.steps.push(step);
+        this.event(m, `检查合并到一半的情况：${step.merged.join("、")} 已合并，${step.waiting.join("、")} 还没有`);
+        this.save(m);
+        try {
+          const bad = await attempt(repos.map((r) => (merged.includes(r) ? r : (old.get(r) ?? r))));
+          step.ok = !bad;
+          if (bad) {
+            before ??= (await attempt(repos.map((r) => old.get(r) ?? r))) ? "bad" : "good";
+            if (before === "bad") Object.assign(step, { ok: null, why: "同样的用法在改动之前就不通过，说明不了问题" });
+            else Object.assign(step, { command: bad.command, tail: tail(bad.tail, 1500) });
+          }
+        } catch (e) {
+          if (e instanceof Leave) throw e;
+          Object.assign(step, { ok: null, why: String(e?.message ?? e).slice(0, 600) });
+        }
+        this.event(m, step.ok ? "合并到一半时能正常使用" : step.ok === false ? `合并到一半时用不了：${step.command}` : `合并到一半的情况没有检查成：${step.why}`, { level: step.ok ? "ok" : "warn" });
+      }
+    } finally {
+      fs.rmSync(this.treeDir(m, "step"), { recursive: true, force: true });
+      for (const [r, tree] of trees) await this.locked(`repo:${r.repo}`, () => this.git.removeWorktree(r.repo, tree, this.config.links)).catch((e) => this.log({ mission: m.id, before: String(e?.message ?? e) }));
+      fs.rmSync(this.treeDir(m, "before"), { recursive: true, force: true });
+    }
+  }
+
+  /** Starts these services one after the other, runs `checks` against them, and stops them whatever happens. */
+  async withServices(m, signal, repos, built, checks, keep = () => {}) {
+    const plans = new Map();
+    for (const r of repos) plans.set(r, { ...(await this.survey(r, r.at)), port: await freePort() });
+    const missing = [...plans.values()].flatMap((p) => p.missing);
+    if (missing.length) throw new Error(`服务没有启动，这台机器上还缺：\n- ${missing.join("\n- ")}\n补好以后用 recheck 重新检查`);
+    const fresh = [...plans.values()].flatMap((p) => p.dangers).filter((d) => !m.accepted.includes(d));
+    if (fresh.length) throw new Error(`服务没有启动，改动后的代码里有用户还没有同意的情况：\n- ${fresh.join("\n- ")}\n请告诉用户；用 recheck 时会请用户确认`);
+    const secrets = [...new Set([...plans.values()].flatMap((p) => p.secrets))].sort((a, b) => b.length - a.length);
+    const up = [];
+    try {
+      for (const r of repos) {
+        this.event(m, `启动 ${r.name}${r.old ? "（改动前的版本）" : ""}，用于联合检查`);
+        this.save(m);
+        const failed = await this.launchService(m, r, plans, up, signal, secrets, built);
+        if (failed) return failed;
+      }
+      const env = Object.fromEntries(up.map((u) => [addressName(u.r.name), u.url]));
+      const failed = await checks({ env, secrets });
+      const at = up.map((u) => [u, broke(u.log())]).find(([, x]) => x);
+      if (at) throw new Error(`${at[0].r.name} ${at[1]}，已经停掉。远程配置里可能写了相反的设置，请告诉用户核对`);
+      keep(up, plans, failed);
+      if (failed) for (const u of up) failed.tail = tail(`${failed.tail}\n\n--- ${u.r.name} 的日志末尾 ---\n${tail(mask(u.log(), secrets), 1200)}`, 6000);
+      return failed;
+    } finally {
+      for (const u of up) u.stop.abort();
+      await Promise.all(up.map((u) => u.done));
+      for (const u of up) u.clean();
+    }
+  }
+
   /** One service; it is added to `up` once there is something to stop. Resolves to a failed check, or null when it answers. */
-  async launchService(m, r, plans, up, signal, secrets) {
+  async launchService(m, r, plans, up, signal, secrets, built) {
     const plan = plans.get(r);
     const { run } = r;
     const dir = lentDir(r.tree.path);
@@ -1458,13 +1534,14 @@ export class Engine {
       fs.copyFileSync(c.from, to);
     }
 
-    const lent = await this.lend(m, r.name, r.tree.path, signal);
+    const lent = r.old ? null : await this.lend(m, r.name, r.tree.path, signal);
     const limit = this.config.checkTimeoutMinutes * 60_000;
     const build = run.build || (run.start ? "" : `${mavenOf(r)} -q -B -DskipTests${run.module === "." ? "" : ` -pl "${run.module}" -am`} package`);
-    if (build) {
+    if (build && !built.has(r.tree.path)) {
       const b = await this.ports.run({ mission: m, command: build, cwd: r.tree.path, signal: stop.signal, timeoutMs: limit, ...(lent ? { env: lent } : {}) });
       if (signal.aborted) throw new Leave();
       if (!b.ok) return failed(build, b.output ?? "", b.timedOut);
+      built.add(r.tree.path);
     }
     const jar = run.start ? null : bootJar(path.join(r.tree.path, run.module));
     if (!run.start && !jar) return failed(build, `构建后在 ${run.module}/target 里没有找到可以运行的 jar`);
@@ -1492,7 +1569,7 @@ export class Engine {
       if (ended) return failed(`启动 ${r.name}`, `${seen}\n${ended.output ?? ""}`);
       const port = portIn(seen) ?? plan.port;
       if ((await listening(port)) && (!run.ready || (await answers(port, run.ready)))) {
-        if (port !== plan.port && up.some((u) => u !== me)) this.event(m, `${r.name} 的远程配置把端口固定为 ${port}，先启动的服务找不到它`, { level: "warn" });
+        if (port !== plan.port && up.some((u) => u !== me)) this.event(m, `${r.name} 的远程配置把端口固定为 ${port}；比它先启动的服务如果要调用它，会连不上`, { level: "warn" });
         plan.port = port;
         me.url = `http://127.0.0.1:${port}`;
         return null;
@@ -1604,6 +1681,12 @@ export class Engine {
     const out = holders(m).flatMap((r) => [...(r.lastChecks ?? []).filter((c) => c.before).map((c) => `${m.repos ? `${r.name}：` : ""}\`${c.command}\` 改动之前就没通过，证明不了没有影响`), ...(m.repos && !r.checks.length ? [`${r.name}：没有配置检查命令`] : [])]);
     if (m.repos && !m.checks.length) out.push("没有把几个仓库连起来验证过");
     else if (m.repos && !m.services?.length) out.push("联合检查时没有启动服务");
+    for (const x of m.steps ?? []) {
+      const state = `${x.merged.join("、")} 已合并、${x.waiting.join("、")} 还没合并时`;
+      if (x.ok === false) out.push(`${state}，原来的用法不能用：\`${x.command}\`。要么改成新旧都能用，要么一起上线`);
+      else if (x.ok === null) out.push(`${state}能不能用，没有检查成：${x.why}`);
+    }
+    if (m.joint?.ok && m.repos.filter((r) => m.services.includes(r.name) && r.at !== r.baseCommit).length > 1 && !m.stepChecks?.length) out.push("没有检查合并到一半时，新旧版本能不能一起用");
     if (m.joint?.ok) {
       out.push(`联合检查只覆盖从本机服务发起的调用；开发环境里的服务用的仍是原来的版本`);
       if (m.joint.muted.length) out.push(`联合检查时本机没有消费消息：${m.joint.muted.join("、")}`);

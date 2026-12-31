@@ -154,3 +154,49 @@ test("code that could disturb others is not started before the person agreed", a
   await settled(engine, m, "ready");
   await engine.cancel(m.id);
 });
+
+// ---- while the repositories are merged one after the other
+
+/** The order service answers only when the stock service's words start the way it expects. */
+const pair = () => {
+  const s = system({
+    stock: { ...files('async () => fs.readFileSync("say.txt", "utf8")') },
+    order: { ...files('async () => { const t = await (await fetch(process.env.STOCK)).text(); if (!t.startsWith(fs.readFileSync("say.txt", "utf8"))) throw new Error("not understood: " + t); return t; }') },
+  });
+  for (const n of ["stock", "order"]) write(s[n], "dev.env", "X=1\n");
+  return s;
+};
+const status = (code) => `node --input-type=module -e "const r = await fetch(process.env.ORDER_URL); console.log(await r.text()); process.exit(r.status === ${code} ? 0 : 1)"`;
+const change = async (words, extra = {}) => {
+  const s = pair();
+  const { engine } = setup(({ task, cwd }) => (write(cwd, "say.txt", words[task]), done()), { baseline: false });
+  const m = await start(engine, s.dir, [T("stock", { repo: "stock" }), T("order", { repo: "order", depends_on: ["stock"] })], mission(s, { checks: [status(200)], stepChecks: [status(200)], ...extra }));
+  await settled(engine, m, "ready", "attention");
+  assert.equal(m.status, "ready", m.problem);
+  for (const n of ["stock", "order"]) assert.equal(sh(s[n], "worktree", "list").split("\n").length, 2, "only the merged result is left");
+  assert.deepEqual(["before", "step"].filter((d) => fs.existsSync(engine.treeDir(m, d))), []);
+  const said = engine.unproven(m);
+  await engine.cancel(m.id);
+  return { m, said };
+};
+
+test("a change that the old version understands works halfway", async () => {
+  const { m, said } = await change({ stock: "old and more", order: "old and" });
+  assert.deepEqual(m.steps.map((x) => [x.merged, x.waiting, x.ok]), [[["stock"], ["order"], true]]);
+  assert.notEqual(m.steps[0].commits.order, m.repos.find((r) => r.name === "order").at);
+  assert.doesNotMatch(said, /没合并时|合并到一半/);
+});
+
+test("one that the old version does not understand is reported, not sent back", async () => {
+  const { m, said } = await change({ stock: "new", order: "new" });
+  assert.equal(m.steps[0].ok, false);
+  assert.match(m.steps[0].tail, /not understood: new/);
+  assert.match(said, /stock 已合并、order 还没合并时，原来的用法不能用.*要么一起上线/);
+});
+
+test("a check that never held before proves nothing about the states in between", async () => {
+  // At the end the order service fails as asked; before the change it did not.
+  const { m, said } = await change({ stock: "new", order: "other" }, { checks: [status(500)], stepChecks: [status(500).replace("500", "501 || process.env.ORDER_URL && r.status === 500 && (await import('node:fs')).readFileSync('order/say.txt', 'utf8') === 'other'")] });
+  assert.equal(m.steps[0].ok, null);
+  assert.match(said, /没有检查成：同样的用法在改动之前就不通过/);
+});

@@ -96,6 +96,7 @@ export function apply(ctx) {
         priority: { type: "string", enum: ["high", "normal", "low"], description: "几份任务单同时进行时谁先用执行者，默认 normal" },
         after: { type: "string", description: "要等哪份任务单合并后再开始，写它的编号。这份工作建立在那份的结果上、或两份会改同一批文件时用" },
         services: { type: "array", items: { type: "string" }, description: "运行最后的 checks 之前，在本机启动哪些仓库的服务（仓库名，地图里要有 run）。只写这次改动的服务和它们之间要连起来的；没写的依赖用共享开发环境。程序会先请用户同意。checks 里用环境变量 <仓库名大写、连字符换成下划线>_URL 得到地址，如 STOCK_SERVICE_URL" },
+        step_checks: { type: "array", items: { type: "string" }, description: "写了 services 且改动不止一个服务时用：改动之前就能用、合并过程中也不能坏的用法，写成命令。几个仓库是先后合并的，程序会按顺序启动每种新旧搭配来运行它们，也会在全部改完后运行。不要写这次新增的功能。不通过不算任务失败，会报告给用户决定" },
         checks: { type: "array", items: { type: "string" }, description: "全部任务合在一起后再运行的检查，如完整测试。写了 repos 时，在各仓库并排放着的上级目录里运行，用来验证它们连起来能不能用" },
       },
     },
